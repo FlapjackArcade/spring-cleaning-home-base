@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Spring Cleaning home base</title>
-<meta name="claude:search" content="A phone app for a mobile car detailing business that works offline. You log each finished job with the client, vehicle size, service, add-ons, what it paid and how it was paid, keep a client list with cars, contact buttons and maintenance due dates, and see weekly and monthly earnings and progress toward a monthly savings goal. Dark green and cream with a peach accent, with tabs along the bottom like a native app. A job log, client list, earnings tracker and savings tracker in one.">
+<meta name="claude:search" content="A phone app for a mobile car detailing business that works offline. You log each finished job with the client, vehicle size, service, add-ons, what it paid and how it was paid, keep a client list with cars, contact buttons and maintenance due dates, write quotes and invoices to share with clients, and see weekly and monthly earnings and progress toward a monthly savings goal. Dark green and cream with a peach accent, with tabs along the bottom like a native app. A job log, client list, invoice and quote maker, earnings tracker and savings tracker in one.">
 <meta name="theme-color" content="#1d3b2a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -36,6 +36,7 @@
       <button class="big" data-act="newJob">Log a finished job</button>
     </div>
     <div class="card" id="dueCard" hidden></div>
+    <div class="card" id="unpaidCard" hidden></div>
     <div class="card" id="saveCard"></div>
     <div class="card warn" id="backupNudge" hidden></div>
     <h2>Recent jobs</h2>
@@ -50,6 +51,15 @@
   <section class="view" id="v-clients" hidden>
     <div class="searchbar"><div class="inline"><input id="clientSearch" type="search" placeholder="Search name, phone, car, area" autocomplete="off"><button class="addbtn" data-act="newClient">Add</button></div></div>
     <div id="clientList"></div>
+  </section>
+
+  <section class="view" id="v-docs" hidden>
+    <div class="searchbar">
+      <div class="seg" id="docSeg"><button data-dk="invoice" class="on">Invoices</button><button data-dk="quote">Quotes</button></div>
+    </div>
+    <div class="kv" id="docTotals" style="margin-top:10px"></div>
+    <div class="btnrow"><button class="addbtn" data-act="newDoc" id="newDocBtn" style="flex:1">New invoice</button></div>
+    <div id="docList"></div>
   </section>
 
   <section class="view" id="v-money" hidden>
@@ -68,10 +78,23 @@
       <ul class="tools">
         <li><b>Jobs and earnings</b><span class="tag ok">Ready</span></li>
         <li><b>Clients</b><span class="tag ok">Ready</span></li>
-        <li><b>Invoices and quotes</b><span class="tag">Building</span></li>
-        <li><b>Booking site sync</b><span class="tag">Later</span></li>
+        <li><b>Invoices and quotes</b><span class="tag ok">Ready</span></li>
+        <li><b>Booking site sync</b><span class="tag">Next</span></li>
       </ul>
       <p class="muted">New tools show up as tabs in this same app, so there is only ever one app to open.</p>
+    </div>
+    <div class="card">
+      <h3>Your details on invoices and quotes</h3>
+      <p class="muted">These print at the top and bottom of every quote and invoice you share.</p>
+      <label class="field"><span>Business name</span><input id="bizName" data-biz="name" autocomplete="off"></label>
+      <div class="grid2">
+        <label class="field"><span>Phone</span><input data-biz="phone" type="tel" inputmode="tel" autocomplete="off"></label>
+        <label class="field"><span>Email</span><input data-biz="email" type="email" inputmode="email" autocapitalize="off" autocomplete="off"></label>
+      </div>
+      <label class="field"><span>Website</span><input data-biz="site" autocapitalize="off" autocomplete="off"></label>
+      <label class="field"><span>How to pay you</span><textarea data-biz="pay" rows="2" placeholder="e.g. Cash, card, or Zelle to the phone number above"></textarea></label>
+      <label class="field"><span>Bottom note</span><textarea data-biz="footer" rows="2"></textarea></label>
+      <label class="field"><span>Quotes are good for (days)</span><input data-biz="quoteDays" type="number" inputmode="numeric" min="1" step="1"></label>
     </div>
     <div class="card">
       <h3>Savings goal</h3>
@@ -113,6 +136,7 @@
   <a href="#home" data-v="home"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
   <a href="#jobs" data-v="jobs"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>Jobs</a>
   <a href="#clients" data-v="clients"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.6c2 .6 3.2 2.4 3.5 5.4"/></svg>Clients</a>
+  <a href="#docs" data-v="docs"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/></svg>Invoices</a>
   <a href="#money" data-v="money"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Money</a>
   <a href="#more" data-v="more"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>More</a>
 </nav>
@@ -126,9 +150,9 @@
     </div>
     <div class="grid2">
       <label class="field"><span>Date</span><input name="date" type="date" required></label>
-      <label class="field"><span>Client</span><input name="client" list="clientList" autocomplete="off" placeholder="Name"></label>
+      <label class="field"><span>Client</span><input name="client" list="jobClientList" autocomplete="off" placeholder="Name"></label>
     </div>
-    <datalist id="clientList"></datalist>
+    <datalist id="jobClientList"></datalist>
     <div class="chips carchips" id="carChips"></div>
     <label class="field"><span>Vehicle</span><input name="vehicle" autocomplete="off" placeholder="e.g. 2019 Tahoe, white"></label>
     <div class="field"><span>Size</span><div class="seg" id="sizeSeg"></div></div>
@@ -144,6 +168,7 @@
       <div class="inline"><input name="saved" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"><button type="button" class="ghost sm" data-act="save20">20%</button><button type="button" class="ghost sm" data-act="save30">30%</button></div></label>
     <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Pet hair in back, wants monthly, gate code is on their text"></textarea></label>
     <button type="submit" class="savebig">Save job</button>
+    <button type="button" class="ghost wide" id="jobInvoiceBtn" data-act="invoiceFromJob" hidden>Make an invoice or receipt for this job</button>
     <button type="button" class="danger" id="delJob" data-act="deleteJob" hidden>Delete this job</button>
   </form>
 </div>
@@ -187,6 +212,71 @@
     <div id="clientJobs"></div>
     <button type="button" class="danger" id="delClient" data-act="deleteClient" hidden>Delete this client</button>
   </form>
+</div>
+
+<div class="sheet" id="docSheet" hidden>
+  <form id="docForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b id="docTitle">New invoice</b>
+      <button type="submit" class="link strong">Save</button>
+    </div>
+    <div id="docStatus"></div>
+    <div class="grid2">
+      <label class="field"><span>Date</span><input name="date" type="date" required></label>
+      <label class="field" id="dueField"><span>Due</span><input name="due" type="date"></label>
+    </div>
+    <label class="field"><span>Client</span><input name="client" list="clientList2" autocomplete="off" placeholder="Name"></label>
+    <datalist id="clientList2"></datalist>
+    <div class="chips carchips" id="docCarChips"></div>
+    <label class="field"><span>Vehicle</span><input name="vehicle" autocomplete="off" placeholder="e.g. 2019 Tahoe, white"></label>
+    <div class="field"><span>Size</span><div class="seg" id="docSizeSeg"></div></div>
+    <div class="field"><span>What's included</span>
+      <div id="lineRows"></div>
+      <select id="addFromList" aria-label="Add from price list"></select>
+      <button type="button" class="ghost sm wide" data-act="addLine">Add your own line</button>
+    </div>
+    <div class="grid2">
+      <label class="field"><span>Discount ($)</span><input name="discount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+      <div class="field"><span>Total</span><div class="bigtotal" id="docTotal">$0</div></div>
+    </div>
+    <label class="field"><span>Note to client</span><textarea name="notes" rows="2" placeholder="Shows on the quote or invoice"></textarea></label>
+    <button type="submit" class="savebig" id="docSaveBig">Save</button>
+    <div id="docActions"></div>
+    <button type="button" class="danger" id="delDoc" data-act="deleteDoc" hidden>Delete</button>
+  </form>
+</div>
+
+<div class="sheet" id="paySheet" hidden>
+  <form id="payForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b>Mark as paid</b>
+      <button type="submit" class="link strong">Done</button>
+    </div>
+    <p class="muted" id="payWhat"></p>
+    <label class="field"><span>Paid on</span><input name="date" type="date" required></label>
+    <div class="field"><span>Paid by</span><div class="chips" id="payMethods"></div></div>
+    <label class="check"><input type="checkbox" name="addJob" checked> <span>Add it to my jobs and earnings</span></label>
+    <p class="muted small" id="payJobNote"></p>
+    <button type="submit" class="savebig">Mark as paid</button>
+  </form>
+</div>
+
+<div class="sheet preview" id="previewSheet" hidden>
+  <div class="sheet-body">
+    <div class="sheet-head noprint">
+      <button type="button" class="link" data-act="backToDoc">Back</button>
+      <b>Preview</b>
+      <span style="width:52px"></span>
+    </div>
+    <div id="paper" class="paper"></div>
+    <div class="btnrow noprint">
+      <button type="button" data-act="shareDoc">Share as text</button>
+      <button type="button" class="ghost" data-act="printDoc">Print or save PDF</button>
+    </div>
+    <p class="muted small noprint">Sharing opens your phone's share menu. Nothing goes out until you pick who to send it to and send it yourself.</p>
+  </div>
 </div>
 
 <div class="confirm" id="confirm" hidden>

@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -17,9 +17,9 @@ const now = () => new Date().toISOString();
 
 function freshState() {
   return {
-    v: 2, jobs: [], savings: [], clients: [],
+    v: 3, jobs: [], savings: [], clients: [], docs: [],
     settings: {
-      goal: 500, weekStart: 1, lastBackup: null,
+      goal: 500, weekStart: 1, lastBackup: null, nextInvoice: 1001, nextQuote: 1001, biz: { ...BIZ_DEFAULT },
       services: DEFAULT_SERVICES.map(([name, a, b, c]) => ({ id: uid(), name, prices: { sedan: a, two: b, three: c } })),
       addons: DEFAULT_ADDONS.map(([name, price]) => ({ id: uid(), name, price }))
     }
@@ -89,7 +89,7 @@ const svcName = id => (S.settings.services.find(s => s.id === id) || {}).name ||
 const jobService = j => j.serviceName || svcName(j.serviceId) || 'Job';
 
 let S = null, view = 'home', period = 'week', editingJob = null, editingSave = null, editingClient = null;
-const VIEWS = ['home', 'jobs', 'clients', 'money', 'more'];
+const VIEWS = ['home', 'jobs', 'clients', 'docs', 'money', 'more'];
 
 /* ---------- clients ---------- */
 const norm = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -110,7 +110,9 @@ function ensureClient(name, vehicle, size) {
 }
 /* Version 1.0 kept only a client name on each job. Build the client list from those names, keeping every job as it was. */
 function migrate(st) {
-  st.jobs ||= []; st.savings ||= []; st.clients ||= [];
+  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= [];
+  st.settings.biz = { ...BIZ_DEFAULT, ...(st.settings.biz || {}) };
+  st.settings.nextInvoice ||= 1001; st.settings.nextQuote ||= 1001;
   st.clients.forEach(c => { c.vehicles ||= []; });
   const before = S; S = st;
   st.jobs.forEach(j => {
@@ -119,7 +121,7 @@ function migrate(st) {
     j.clientId = c ? c.id : '';
   });
   S = before;
-  st.v = 2;
+  st.v = 3;
   return st;
 }
 const clientJobs = c => S.jobs.filter(j => j.clientId === c.id);
@@ -157,6 +159,7 @@ function renderHome() {
   $('#hWeek').textContent = money(sum(wk, total)); $('#hWeekJobs').textContent = wk.length + (wk.length === 1 ? ' job' : ' jobs');
   $('#hMonth').textContent = money(sum(mo, total)); $('#hMonthJobs').textContent = mo.length + (mo.length === 1 ? ' job' : ' jobs');
   $('#saveCard').innerHTML = savingsSummary();
+  renderUnpaidCard();
   const due = S.clients.filter(c => c.plan).map(c => [c, clientStats(c)]).filter(([, st]) => st.due).sort((a, b) => a[1].next.localeCompare(b[1].next));
   $('#dueCard').hidden = !due.length;
   if (due.length) $('#dueCard').innerHTML = `<h3 style="margin:0">Due for a visit</h3><div class="duelist">${due.slice(0, 4).map(([c, st]) => `<button class="job" data-client="${esc(c.id)}"><b>${esc(c.name)}</b><span class="amt"><span class="badge due">Due</span></span><span class="sub">${esc(dueText(st))}${c.phone ? ' · ' + esc(c.phone) : ''}</span></button>`).join('')}</div>`;
@@ -255,6 +258,7 @@ function renderMore() {
   $('#addonEditor').innerHTML = S.settings.addons.map(a => `<div class="prow add" data-addon="${esc(a.id)}"><input data-f="name" value="${esc(a.name)}" aria-label="Add-on name"><input data-f="price" type="number" inputmode="decimal" value="${esc(p(a.price))}" aria-label="${esc(a.name + ' price')}"><button class="x" data-act="delAddon" aria-label="Remove ${esc(a.name)}">✕</button></div>`).join('');
   $('#backupInfo').textContent = S.settings.lastBackup ? 'Last backup saved ' + new Date(S.settings.lastBackup).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '.' : 'No backup saved yet. Save one now and then once a week, into Files or iCloud Drive.';
   $('#ver').textContent = VERSION;
+  document.querySelectorAll('[data-biz]').forEach(i => { i.value = S.settings.biz[i.dataset.biz] ?? ''; });
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   $('#installCard').innerHTML = standalone ? `<h3>Installed on this phone</h3><p class="muted" style="margin:0">It opens from your home screen and works with no signal.</p>` :
@@ -264,7 +268,8 @@ function renderMore() {
   storageInfo();
 }
 async function storageInfo() {
-  let t = `${S.jobs.length} jobs, ${S.clients.length} clients and ${S.savings.length} savings entries, saved on this phone only.`;
+  const n = (k, a, b) => k + ' ' + (k === 1 ? a : b);
+  let t = `${n(S.jobs.length, 'job', 'jobs')}, ${n(S.clients.length, 'client', 'clients')}, ${n(S.docs.length, 'invoice or quote', 'invoices and quotes')} and ${n(S.savings.length, 'savings entry', 'savings entries')}, saved on this phone only.`;
   try { if (navigator.storage && navigator.storage.persisted && await navigator.storage.persisted()) t += ' The phone has marked this storage as kept.'; } catch (e) {}
   $('#storageInfo').textContent = t;
 }
@@ -272,8 +277,8 @@ async function storageInfo() {
 function render() {
   document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== 'v-' + view);
   document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.v === view));
-  $('#viewName').textContent = { home: 'Home base', jobs: 'Jobs', clients: 'Clients', money: 'Money', more: 'More' }[view];
-  ({ home: renderHome, jobs: renderJobs, clients: renderClients, money: renderMoney, more: renderMore })[view]();
+  $('#viewName').textContent = { home: 'Home base', jobs: 'Jobs', clients: 'Clients', docs: 'Invoices and quotes', money: 'Money', more: 'More' }[view];
+  ({ home: renderHome, jobs: renderJobs, clients: renderClients, docs: renderDocs, money: renderMoney, more: renderMore })[view]();
 }
 function route() { const h = location.hash.slice(1); view = VIEWS.includes(h) ? h : 'home'; render(); window.scrollTo(0, 0); }
 
@@ -306,8 +311,8 @@ function openJob(j, forClient) {
   const f = F();
   $('#serviceSel').innerHTML = S.settings.services.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('') +
     (j && j.serviceId && !S.settings.services.some(s => s.id === j.serviceId) ? `<option value="${esc(j.serviceId)}">${esc(j.serviceName || 'Old service')}</option>` : '');
-  const names = [...new Set(S.jobs.map(x => x.client).filter(Boolean))].sort();
-  $('#clientList').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
+  const names = [...new Set([...S.clients.map(x => x.name), ...S.jobs.map(x => x.client)].filter(Boolean))].sort();
+  $('#jobClientList').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
   f.date.value = j ? j.date : today();
   f.client.value = j ? (clientById(j.clientId) || {}).name || j.client || '' : forClient ? forClient.name : '';
   f.vehicle.value = j ? j.vehicle || '' : forClient && forClient.vehicles.length === 1 ? forClient.vehicles[0].desc : '';
@@ -320,6 +325,9 @@ function openJob(j, forClient) {
   form = { size: j ? j.size || 'sedan' : oneCar && oneCar.size ? oneCar.size : 'sedan', addons: j ? (j.addons || []).map(a => a.id) : [], method: j ? j.method || '' : '', amountTouched: !!j };
   $('#sheetTitle').textContent = j ? 'Edit job' : 'Log a job';
   $('#delJob').hidden = !j;
+  const inv = j && S.docs.find(d => d.jobId === j.id && d.kind === 'invoice');
+  $('#jobInvoiceBtn').hidden = !j;
+  $('#jobInvoiceBtn').textContent = inv ? 'Open its invoice ' + inv.number : 'Make a receipt or invoice for this job';
   refreshSheet();
   openSheet('#jobSheet');
 }
@@ -389,7 +397,7 @@ function openClient(c) {
   $('#delClient').hidden = !c;
   if (c) {
     const st = clientStats(c);
-    const acts = [c.phone && `<a href="${esc(telHref(c.phone))}">Call</a>`, c.phone && `<a href="${esc(smsHref(c.phone))}">Text</a>`, c.email && `<a href="mailto:${esc(c.email)}">Email</a>`, `<button type="button" class="alt" data-act="jobForClient">Log a job</button>`].filter(Boolean).join('');
+    const acts = [c.phone && `<a href="${esc(telHref(c.phone))}">Call</a>`, c.phone && `<a href="${esc(smsHref(c.phone))}">Text</a>`, c.email && `<a href="mailto:${esc(c.email)}">Email</a>`, `<button type="button" class="alt" data-act="jobForClient">Log a job</button>`, `<button type="button" class="alt" data-act="quoteForClient">Quote</button>`].filter(Boolean).join('');
     $('#clientTop').innerHTML = `<div class="stats4"><div><small>Spent</small><b>${money(st.spent)}</b></div><div><small>Jobs</small><b>${st.js.length}</b></div><div><small>Last visit</small><b>${st.last ? esc(parse(st.last).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })) : 'None'}</b></div><div><small>Per job</small><b>${money(st.js.length ? st.spent / st.js.length : 0)}</b></div></div>
       ${st.next ? `<p class="${st.due ? '' : 'muted'}" style="margin:10px 0 0"><span class="badge${st.due ? ' due' : ''}" style="margin:0 6px 0 0">${st.due ? 'Due' : 'Plan'}</span>${esc(dueText(st))}</p>` : ''}
       <div class="actions">${acts}</div>`;
@@ -422,6 +430,307 @@ function deleteClient() {
 let openEl = null;
 function openSheet(sel) { if (openEl) openEl.hidden = true; openEl = $(sel); openEl.hidden = false; openEl.firstElementChild.scrollTop = 0; document.body.classList.add('sheet-open'); document.body.style.overflow = 'hidden'; }
 function closeSheet() { if (openEl) openEl.hidden = true; openEl = null; document.body.classList.remove('sheet-open'); document.body.style.overflow = ''; }
+
+/* ---------- invoices and quotes ---------- */
+const BIZ_DEFAULT = { name: 'Spring Cleaning', phone: '', email: '', site: '', pay: '', footer: 'Thank you for your business.', quoteDays: 14 };
+const DOC_LABEL = { invoice: 'Invoice', quote: 'Quote' };
+const STATUS_LABEL = { draft: 'Draft', sent: 'Sent', accepted: 'Accepted', declined: 'Declined', invoiced: 'Invoiced', paid: 'Paid' };
+let docKind = 'invoice', editingDoc = null, payingDoc = null;
+let dform = { kind: 'invoice', size: 'sedan', lines: [] };
+const docById = id => S.docs.find(d => d.id === id);
+const lineAmt = l => r2((Number(l.qty) || 0) * (Number(l.price) || 0));
+const docSub = d => sum(d.lines || [], lineAmt);
+const docTotal = d => r2(Math.max(0, docSub(d) - (d.discount || 0)));
+const longDate = s => parse(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const isLate = d => d.kind === 'invoice' && d.status === 'sent' && d.due && d.due < today();
+const unpaid = () => S.docs.filter(d => d.kind === 'invoice' && d.status === 'sent');
+function badgeFor(d) {
+  if (isLate(d)) return '<span class="badge late">Overdue</span>';
+  const cls = d.status === 'paid' || d.status === 'accepted' ? 'paid' : d.status === 'draft' ? 'draft' : d.status === 'declined' ? 'late' : '';
+  return `<span class="badge ${cls}">${STATUS_LABEL[d.status] || ''}</span>`;
+}
+function docRow(d) {
+  const first = (d.lines || [])[0];
+  const bits = [shortDate(d.date), d.vehicle, first && first.desc].filter(Boolean);
+  return `<button class="job" data-doc="${esc(d.id)}"><b>${esc(d.client || 'No name')}${badgeFor(d)}</b><span class="amt">${money(docTotal(d))}</span><span class="sub">${esc(d.number)} · ${esc(bits.join(' · '))}</span></button>`;
+}
+function nextNumber(kind) {
+  const k = kind === 'quote' ? 'nextQuote' : 'nextInvoice';
+  const n = S.settings[k] || 1001; S.settings[k] = n + 1;
+  return (kind === 'quote' ? 'Q-' : 'INV-') + n;
+}
+function fixNumbers() {
+  ['invoice', 'quote'].forEach(kind => {
+    const k = kind === 'quote' ? 'nextQuote' : 'nextInvoice';
+    const max = Math.max(1000, ...S.docs.filter(d => d.kind === kind).map(d => parseInt(String(d.number).replace(/\D/g, ''), 10) || 0));
+    S.settings[k] = Math.max(S.settings[k] || 1001, max + 1);
+  });
+}
+function renderDocs() {
+  document.querySelectorAll('#docSeg button').forEach(b => b.classList.toggle('on', b.dataset.dk === docKind));
+  $('#newDocBtn').textContent = docKind === 'quote' ? 'New quote' : 'New invoice';
+  const list = S.docs.filter(d => d.kind === docKind).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const mk = ymd(new Date()).slice(0, 7);
+  if (docKind === 'invoice') {
+    const open = unpaid(), late = open.filter(isLate), paidMo = list.filter(d => d.status === 'paid' && (d.paidDate || '').slice(0, 7) === mk);
+    $('#docTotals').innerHTML = `<div><small>Waiting to be paid</small><b>${money(sum(open, docTotal))}</b><small>${open.length} ${open.length === 1 ? 'invoice' : 'invoices'}</small></div>` +
+      `<div><small>Overdue</small><b>${money(sum(late, docTotal))}</b><small>${late.length} ${late.length === 1 ? 'invoice' : 'invoices'}</small></div>` +
+      `<div><small>Paid this month</small><b>${money(sum(paidMo, docTotal))}</b><small>${paidMo.length} ${paidMo.length === 1 ? 'invoice' : 'invoices'}</small></div>`;
+  } else {
+    const open = list.filter(d => d.status === 'draft' || d.status === 'sent'), yes = list.filter(d => (d.status === 'accepted' || d.status === 'invoiced') && (d.updatedAt || '').slice(0, 7) === mk);
+    $('#docTotals').innerHTML = `<div><small>Waiting on an answer</small><b>${money(sum(open, docTotal))}</b><small>${open.length} ${open.length === 1 ? 'quote' : 'quotes'}</small></div>` +
+      `<div><small>Said yes this month</small><b>${money(sum(yes, docTotal))}</b><small>${yes.length} ${yes.length === 1 ? 'quote' : 'quotes'}</small></div>`;
+  }
+  $('#docList').innerHTML = list.length ? `<div class="list" style="margin-top:12px">${list.map(docRow).join('')}</div>` :
+    `<div class="empty" style="margin-top:12px">${docKind === 'quote' ? 'Quotes you make show up here. Tap <b>New quote</b> to price out a job before you book it.' : 'Invoices and receipts show up here. You can also make one from any job you logged.'}</div>`;
+}
+function renderUnpaidCard() {
+  const open = unpaid().sort((a, b) => (a.due || a.date).localeCompare(b.due || b.date));
+  const card = $('#unpaidCard'); card.hidden = !open.length;
+  if (!open.length) return;
+  card.innerHTML = `<h3 style="margin:0">Waiting to be paid · ${money(sum(open, docTotal))}</h3><div class="duelist">${open.slice(0, 3).map(docRow).join('')}</div>` +
+    (open.length > 3 ? `<a class="small" href="#docs">See all ${open.length}</a>` : '');
+}
+
+/* doc sheet */
+const DF = () => $('#docForm').elements;
+function svcPrice(s, size) { const p = s.prices[size]; return p == null ? (s.prices.sedan ?? null) : p; }
+function fillAddList() {
+  const size = dform.size;
+  $('#addFromList').innerHTML = `<option value="">+ Add from your price list</option><optgroup label="Services">${S.settings.services.map(s => { const p = svcPrice(s, size); return `<option value="s:${esc(s.id)}">${esc(s.name)}${p != null ? ' · ' + money(p) : ''}</option>`; }).join('')}</optgroup>` +
+    (S.settings.addons.length ? `<optgroup label="Add-ons">${S.settings.addons.map(a => `<option value="a:${esc(a.id)}">${esc(a.name)} · ${money(a.price || 0)}</option>`).join('')}</optgroup>` : '');
+}
+function lineRows() {
+  $('#lineRows').innerHTML = (dform.lines.length ? `<div class="lhead"><span>Item</span><span>Qty</span><span>Price</span><span></span></div>` : '') +
+    dform.lines.map(l => `<div class="lrow" data-line="${esc(l.id)}"><input data-lf="desc" value="${esc(l.desc)}" placeholder="What you did" aria-label="Item"><input data-lf="qty" type="number" inputmode="decimal" min="0" step="1" value="${esc(l.qty)}" aria-label="Quantity"><input data-lf="price" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(l.price ?? '')}" placeholder="0" aria-label="Price"><button type="button" class="x" data-act="delLine" aria-label="Remove line">✕</button></div>`).join('') +
+    (dform.lines.length ? '' : `<p class="muted small" style="margin:4px 0">Pick from your price list below, or add your own line.</p>`);
+}
+function docTotalLive() {
+  const d = { lines: dform.lines, discount: num(DF().discount.value) };
+  $('#docTotal').textContent = money(docTotal(d));
+}
+function refreshDocSheet() {
+  $('#docSizeSeg').innerHTML = SIZES.map(([k, n]) => `<button type="button" class="${dform.size === k ? 'on' : ''}" data-dsize="${k}">${esc(n)}</button>`).join('');
+  fillAddList(); lineRows(); docTotalLive(); refreshDocCars();
+}
+function refreshDocCars() {
+  const c = clientByName(DF().client.value), cs = c ? c.vehicles : [];
+  $('#docCarChips').innerHTML = cs.map(v => `<button type="button" class="chip car" data-dcar="${esc(v.id)}">${esc(v.desc)}${v.size ? ' · ' + esc(sizeName(v.size)) : ''}</button>`).join('');
+}
+function docActions(d) {
+  if (!d) return `<p class="muted small center" style="margin-top:10px">After you save, you can preview it and share it from your phone.</p>`;
+  const b = (act, label, cls) => `<button type="button" class="${cls || 'ghost'}" data-act="${act}">${label}</button>`;
+  const a = [b('previewDoc', 'Preview and share', 'peach')];
+  if (d.kind === 'quote') {
+    if (d.status === 'draft') a.push(b('markSent', 'Mark as sent'));
+    if (d.status === 'draft' || d.status === 'sent') a.push(b('acceptQuote', 'Client said yes'), b('declineQuote', 'Client said no'));
+    if (d.status === 'accepted') a.push(b('quoteToInvoice', 'Make the invoice', ''));
+    if (d.status === 'declined') a.push(b('reopenDoc', 'Reopen quote'));
+    if (d.status === 'invoiced' && docById(d.invoiceId)) a.push(b('openInvoice', 'Open the invoice'));
+  } else {
+    if (d.status === 'draft') a.push(b('markSent', 'Mark as sent'));
+    if (d.status !== 'paid') a.push(b('markPaid', 'Mark as paid', ''));
+    else { if (d.jobId && S.jobs.some(j => j.id === d.jobId)) a.push(b('openDocJob', 'Open the job')); a.push(b('unpayDoc', 'Mark as unpaid')); }
+  }
+  return `<div class="docacts">${a.join('')}</div>`;
+}
+function docStatusLine(d) {
+  if (!d) return '';
+  let t = '';
+  if (d.status === 'paid') t = 'Paid ' + longDate(d.paidDate || d.date) + (d.paidMethod ? ' by ' + d.paidMethod : '');
+  else if (isLate(d)) t = 'Was due ' + longDate(d.due);
+  else if (d.status === 'sent') t = d.kind === 'quote' ? 'Waiting on an answer' : 'Due ' + longDate(d.due || d.date);
+  else if (d.status === 'draft') t = 'Not sent yet';
+  else if (d.status === 'invoiced') t = 'Turned into an invoice';
+  else if (d.status === 'accepted') t = 'Ready to invoice when the job is done';
+  return `<div class="statusline">${badgeFor(d)}<span class="muted">${esc(t)}</span></div>`;
+}
+function openDoc(d, opts = {}) {
+  editingDoc = d || null;
+  const kind = d ? d.kind : opts.kind || docKind, f = DF();
+  const c = opts.client || null;
+  dform = { kind, size: d ? d.size || 'sedan' : c && c.vehicles[0] && c.vehicles[0].size || 'sedan', lines: d ? (d.lines || []).map(l => ({ ...l })) : [] };
+  $('#clientList2').innerHTML = [...new Set(S.clients.map(x => x.name).filter(Boolean))].sort().map(n => `<option value="${esc(n)}">`).join('');
+  f.date.value = d ? d.date : today();
+  f.due.value = d ? d.due || '' : kind === 'quote' ? ymd(addDays(new Date(), S.settings.biz.quoteDays || 14)) : today();
+  $('#dueField').firstElementChild.textContent = kind === 'quote' ? 'Good until' : 'Due';
+  f.client.value = d ? (clientById(d.clientId) || {}).name || d.client || '' : c ? c.name : '';
+  f.vehicle.value = d ? d.vehicle || '' : c && c.vehicles.length === 1 ? c.vehicles[0].desc : '';
+  f.discount.value = d && d.discount ? d.discount : '';
+  f.notes.value = d ? d.notes || '' : '';
+  $('#docTitle').textContent = d ? DOC_LABEL[kind] + ' ' + d.number : 'New ' + DOC_LABEL[kind].toLowerCase();
+  $('#docStatus').innerHTML = docStatusLine(d);
+  $('#docActions').innerHTML = docActions(d);
+  $('#delDoc').hidden = !d;
+  refreshDocSheet();
+  openSheet('#docSheet');
+}
+function readDoc() {
+  const f = DF(), old = editingDoc;
+  const lines = dform.lines.map(l => ({ id: l.id, desc: String(l.desc || '').trim(), qty: num(l.qty) || (l.qty === 0 ? 0 : 1), price: num(l.price), ...(l.svc ? { svc: l.svc } : {}) })).filter(l => l.desc || l.price);
+  const d = {
+    ...(old || {}), id: old ? old.id : uid(), kind: dform.kind, number: old ? old.number : '', createdAt: old ? old.createdAt : now(), updatedAt: now(),
+    date: f.date.value || today(), due: f.due.value, client: f.client.value.trim(), clientId: '', vehicle: f.vehicle.value.trim(), size: dform.size,
+    lines, discount: num(f.discount.value), notes: f.notes.value.trim(), status: old ? old.status : 'draft'
+  };
+  return d;
+}
+function commitDoc(quiet) {
+  const d = readDoc();
+  if (!d.lines.length) { toast('Add at least one line first.'); return null; }
+  if (!d.number) d.number = nextNumber(d.kind);
+  const c = ensureClient(d.client, d.vehicle, d.size);
+  if (c) { d.clientId = c.id; d.client = c.name; }
+  const i = S.docs.findIndex(x => x.id === d.id);
+  if (i >= 0) S.docs[i] = d; else S.docs.push(d);
+  editingDoc = d; persist();
+  return d;
+}
+function saveDoc(e) {
+  e.preventDefault();
+  const isNew = !editingDoc, d = commitDoc(); if (!d) return;
+  if (isNew) { openDoc(d); toast(DOC_LABEL[d.kind] + ' ' + d.number + ' saved. You can preview and share it now.'); render(); return; }
+  closeSheet(); render(); toast(DOC_LABEL[d.kind] + ' ' + d.number + ' saved');
+}
+function setStatus(st, extra) {
+  const d = commitDoc(); if (!d) return null;
+  Object.assign(d, { status: st, updatedAt: now() }, extra || {}); persist(); openDoc(d); render(); return d;
+}
+function deleteDoc() {
+  const d = editingDoc; if (!d) return;
+  S.docs = S.docs.filter(x => x.id !== d.id); persist(); closeSheet(); render();
+  toast(DOC_LABEL[d.kind] + ' deleted', 'Undo', () => { S.docs.push(d); persist(); render(); });
+}
+function addFromList(v) {
+  if (!v) return;
+  const [t, id] = v.split(':');
+  if (t === 's') { const s = S.settings.services.find(x => x.id === id); if (s) dform.lines.push({ id: uid(), desc: s.name, qty: 1, price: svcPrice(s, dform.size) ?? '', svc: s.id, auto: true }); }
+  else { const a = S.settings.addons.find(x => x.id === id); if (a) dform.lines.push({ id: uid(), desc: a.name, qty: 1, price: a.price || 0 }); }
+  $('#addFromList').value = ''; lineRows(); docTotalLive();
+}
+function setDocSize(size) {
+  dform.size = size;
+  dform.lines.forEach(l => { if (l.svc && l.auto) { const s = S.settings.services.find(x => x.id === l.svc); const p = s && svcPrice(s, size); if (p != null) l.price = p; } });
+  refreshDocSheet();
+}
+function quoteToInvoice() {
+  const q = commitDoc(); if (!q) return;
+  const inv = { id: uid(), kind: 'invoice', number: nextNumber('invoice'), createdAt: now(), updatedAt: now(), date: today(), due: today(), client: q.client, clientId: q.clientId, vehicle: q.vehicle, size: q.size,
+    lines: q.lines.map(l => ({ ...l, id: uid() })), discount: q.discount, notes: q.notes, status: 'draft', quoteId: q.id };
+  S.docs.push(inv); Object.assign(q, { status: 'invoiced', invoiceId: inv.id, updatedAt: now() }); persist(); render();
+  openDoc(inv); toast('Invoice ' + inv.number + ' made from quote ' + q.number);
+}
+function jobForDoc(d, method) {
+  const first = d.lines[0] || { desc: 'Detail', price: 0, qty: 1 };
+  const svc = S.settings.services.find(s => s.id === first.svc) || S.settings.services.find(s => norm(s.name) === norm(first.desc));
+  const j = { id: uid(), createdAt: now(), updatedAt: now(), date: d.date, client: d.client, clientId: d.clientId, vehicle: d.vehicle, size: d.size,
+    serviceId: svc ? svc.id : '', serviceName: first.desc || (svc && svc.name) || 'Detail',
+    addons: d.lines.slice(1).map(l => ({ id: uid(), name: l.desc + (l.qty > 1 ? ' ×' + l.qty : ''), price: lineAmt(l) })),
+    amount: docTotal(d), tip: 0, method: method || '', saved: 0, notes: 'From invoice ' + d.number, invoiceId: d.id };
+  return j;
+}
+function openPay() {
+  const d = commitDoc(); if (!d) return;
+  payingDoc = d;
+  const f = $('#payForm').elements;
+  $('#payWhat').textContent = `${DOC_LABEL[d.kind]} ${d.number}${d.client ? ' for ' + d.client : ''}, ${money(docTotal(d))}.`;
+  f.date.value = today();
+  payMethod = d.paidMethod || '';
+  payChips();
+  const linked = d.jobId && S.jobs.some(j => j.id === d.jobId);
+  f.addJob.checked = !linked; f.addJob.closest('label').hidden = !!linked;
+  $('#payJobNote').textContent = linked ? 'This invoice is already in your jobs, so your earnings count it once.' : 'Leave this on unless you already logged this job yourself.';
+  openSheet('#paySheet');
+}
+let payMethod = '';
+function payChips() { $('#payMethods').innerHTML = METHODS.map(m => `<button type="button" class="chip${payMethod === m ? ' on' : ''}" data-pmethod="${esc(m)}">${esc(m)}</button>`).join(''); }
+function savePay(e) {
+  e.preventDefault();
+  const d = payingDoc; if (!d) return;
+  const f = $('#payForm').elements;
+  Object.assign(d, { status: 'paid', paidDate: f.date.value || today(), paidMethod: payMethod, updatedAt: now() });
+  let added = false;
+  if (f.addJob.checked && !(d.jobId && S.jobs.some(j => j.id === d.jobId))) {
+    const j = jobForDoc(d, payMethod); S.jobs.push(j); d.jobId = j.id; d.madeJob = true; added = true;
+  } else if (d.jobId) { const j = S.jobs.find(x => x.id === d.jobId); if (j && !j.method && payMethod) { j.method = payMethod; j.updatedAt = now(); } }
+  persist(); closeSheet(); render();
+  toast(added ? `${d.number} paid and added to your jobs: ${money(docTotal(d))}` : `${d.number} marked paid`);
+  askPersist();
+}
+async function unpayDoc() {
+  const d = commitDoc(); if (!d) return;
+  const j = d.jobId && S.jobs.find(x => x.id === d.jobId);
+  if (j && d.madeJob && await confirmBox('Also remove the job this invoice added to your earnings?', 'Remove job')) { S.jobs = S.jobs.filter(x => x.id !== j.id); d.jobId = ''; d.madeJob = false; }
+  setStatus('sent', { paidDate: '', paidMethod: '' });
+}
+function invoiceFromJob() {
+  const j = editingJob; if (!j) return;
+  const have = S.docs.find(d => d.jobId === j.id && d.kind === 'invoice');
+  if (have) { openDoc(have); return; }
+  const adds = (j.addons || []).map(a => ({ id: uid(), desc: a.name, qty: 1, price: a.price || 0 }));
+  const addSum = sum(adds, lineAmt), amt = j.amount || 0;
+  const lines = addSum <= amt ? [{ id: uid(), desc: jobService(j) + (j.size ? ' (' + sizeName(j.size) + ')' : ''), qty: 1, price: r2(amt - addSum), ...(j.serviceId ? { svc: j.serviceId } : {}) }, ...adds]
+    : [{ id: uid(), desc: [jobService(j), ...adds.map(a => a.desc)].join(', '), qty: 1, price: amt }];
+  const paid = amt > 0;
+  const d = { id: uid(), kind: 'invoice', number: nextNumber('invoice'), createdAt: now(), updatedAt: now(), date: j.date, due: j.date, client: j.client, clientId: j.clientId, vehicle: j.vehicle, size: j.size,
+    lines, discount: 0, notes: '', status: paid ? 'paid' : 'draft', paidDate: paid ? j.date : '', paidMethod: paid ? j.method || '' : '', jobId: j.id, madeJob: false };
+  S.docs.push(d); persist(); render(); openDoc(d);
+  toast((paid ? 'Paid receipt ' : 'Invoice ') + d.number + ' made from this job');
+}
+
+/* preview, share, print */
+const SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.2 6.6L21 11l-6.8 2.4L12 20l-2.2-6.6L3 11l6.8-2.4z"/></svg>';
+function paperHtml(d) {
+  const b = S.settings.biz, c = clientById(d.clientId) || {};
+  const label = d.kind === 'quote' ? 'QUOTE' : d.status === 'paid' ? 'RECEIPT' : 'INVOICE';
+  const contact = [b.phone, b.email, b.site].filter(Boolean).map(esc).join('<br>');
+  const showQty = d.lines.some(l => Number(l.qty) !== 1);
+  const rows = d.lines.map(l => `<tr><td>${esc(l.desc)}</td>${showQty ? `<td class="n">${esc(l.qty)}</td>` : ''}<td class="n">${money(lineAmt(l))}</td></tr>`).join('');
+  const dueLabel = d.kind === 'quote' ? 'Good until' : 'Due';
+  return `<div class="ph"><div class="pb">${SPARK}<div><b>${esc(b.name || 'Spring Cleaning')}</b><small>${contact}</small></div></div>
+    <div class="pk"><b>${label}</b><span>${esc(d.number)}</span><span>${esc(longDate(d.date))}</span>${d.due && d.status !== 'paid' ? `<span>${dueLabel} ${esc(longDate(d.due))}</span>` : ''}</div></div>
+    <div class="pto"><div><small>${d.kind === 'quote' ? 'PREPARED FOR' : 'BILL TO'}</small>${esc(d.client || '')}${c.phone ? '<br>' + esc(c.phone) : ''}${c.email ? '<br>' + esc(c.email) : ''}</div>
+    <div><small>VEHICLE</small>${esc(d.vehicle || '')}${d.size ? '<br>' + esc(sizeName(d.size)) : ''}</div></div>
+    <table><thead><tr><th>Item</th>${showQty ? '<th class="n">Qty</th>' : ''}<th class="n">Amount</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="ptot">${d.discount ? `<div><span>Subtotal</span><span>${money(docSub(d))}</span></div><div><span>Discount</span><span>−${money(d.discount)}</span></div>` : ''}
+    <div class="grand"><span>${d.status === 'paid' ? 'Paid' : 'Total'}</span><span>${money(docTotal(d))}</span></div></div>
+    ${d.status === 'paid' ? `<div class="stamp">PAID ${esc(longDate(d.paidDate || d.date))}${d.paidMethod ? ' · ' + esc(d.paidMethod.toUpperCase()) : ''}</div>` : ''}
+    ${d.notes ? `<div class="pnote">${esc(d.notes)}</div>` : ''}
+    ${d.kind === 'invoice' && d.status !== 'paid' && b.pay ? `<div class="pnote"><b>How to pay</b><br>${esc(b.pay)}</div>` : ''}
+    ${b.footer ? `<div class="pfoot">${esc(b.footer)}</div>` : ''}`;
+}
+function docText(d) {
+  const b = S.settings.biz, label = d.kind === 'quote' ? 'Quote' : d.status === 'paid' ? 'Receipt' : 'Invoice';
+  const out = [b.name || 'Spring Cleaning', `${label} ${d.number} · ${longDate(d.date)}`, ''];
+  if (d.client || d.vehicle) out.push('For: ' + [d.client, d.vehicle].filter(Boolean).join(' · '), '');
+  d.lines.forEach(l => out.push(`${l.desc}${Number(l.qty) !== 1 ? ' ×' + l.qty : ''}: ${money(lineAmt(l))}`));
+  if (d.discount) out.push('Discount: −' + money(d.discount));
+  out.push((d.status === 'paid' ? 'Paid: ' : 'Total: ') + money(docTotal(d)));
+  if (d.status === 'paid') out.push('Paid ' + longDate(d.paidDate || d.date) + (d.paidMethod ? ' by ' + d.paidMethod : '') + '. Thank you!');
+  else if (d.due) out.push((d.kind === 'quote' ? 'Good until ' : 'Due ') + longDate(d.due));
+  if (d.notes) out.push('', d.notes);
+  if (d.kind === 'invoice' && d.status !== 'paid' && b.pay) out.push('', 'How to pay: ' + b.pay);
+  const contact = [b.phone, b.email, b.site].filter(Boolean).join(' · ');
+  if (b.footer || contact) out.push('', [b.footer, contact].filter(Boolean).join('\n'));
+  return out.join('\n');
+}
+function previewDoc() {
+  const d = editingDoc && !$('#docSheet').hidden ? commitDoc() : editingDoc; if (!d) return;
+  $('#paper').innerHTML = paperHtml(d);
+  openSheet('#previewSheet'); render();
+}
+async function shareDoc() {
+  const d = editingDoc; if (!d) return;
+  const text = docText(d), title = (d.kind === 'quote' ? 'Quote ' : 'Invoice ') + d.number;
+  let shared = false;
+  if (navigator.share) {
+    try { await navigator.share({ title, text }); shared = true; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  if (!shared) {
+    try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into a text or email to your client.'); } catch (e) { toast('Sharing isn\'t available on this screen. Try Print or save PDF.'); return; }
+  }
+  if (d.status === 'draft') toast(shared ? 'If you sent it, mark it as sent.' : 'Copied. If you send it, mark it as sent.', 'Mark sent', () => { Object.assign(d, { status: 'sent', updatedAt: now() }); persist(); render(); });
+}
 
 /* ---------- confirm + toast ---------- */
 function confirmBox(text, yes) {
@@ -484,15 +793,17 @@ async function importFile(file) {
   try { data = JSON.parse(await read(file)); } catch (e) { toast('That file isn\'t a Home Base backup.'); return; }
   if (!data || !Array.isArray(data.jobs) || !data.settings) { toast('That file isn\'t a Home Base backup.'); return; }
   const clean = x => x && typeof x.id === 'string' && typeof x.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date);
-  const empty = !S.jobs.length && !S.savings.length && !S.clients.length;
+  const empty = !S.jobs.length && !S.savings.length && !S.clients.length && !(S.docs || []).length;
   const cleanClient = x => x && typeof x.id === 'string' && typeof x.name === 'string';
   const [clients, ac] = mergeList(S.clients, (data.clients || []).filter(cleanClient));
   S.clients = clients.map(c => ({ ...c, vehicles: Array.isArray(c.vehicles) ? c.vehicles : [] }));
   const [jobs, aj] = mergeList(S.jobs, data.jobs.filter(clean));
   const [savings, as] = mergeList(S.savings, (data.savings || []).filter(clean));
-  S.jobs = jobs; S.savings = savings; migrate(S);
-  if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons }; }
-  persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ac} ${ac === 1 ? 'client' : 'clients'} and ${as} savings ${as === 1 ? 'entry' : 'entries'}.`);
+  const cleanDoc = x => clean(x) && (x.kind === 'invoice' || x.kind === 'quote') && Array.isArray(x.lines);
+  const [docs, ad] = mergeList(S.docs || [], (data.docs || []).filter(cleanDoc));
+  S.jobs = jobs; S.savings = savings; S.docs = docs; migrate(S); fixNumbers();
+  if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
+  persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'} and ${as} savings ${as === 1 ? 'entry' : 'entries'}.`);
 }
 
 /* ---------- price list editing ---------- */
@@ -511,7 +822,7 @@ function onPriceInput(e) {
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-act],[data-job],[data-save],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p]');
+  const t = e.target.closest('[data-act],[data-job],[data-save],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod]');
   if (!t) return;
   if (t.dataset.job) { openJob(S.jobs.find(j => j.id === t.dataset.job)); return; }
   if (t.dataset.client) { openClient(clientById(t.dataset.client)); return; }
@@ -521,6 +832,11 @@ document.addEventListener('click', async e => {
   if (t.dataset.addonChip) { const id = t.dataset.addonChip; form.addons = form.addons.includes(id) ? form.addons.filter(x => x !== id) : [...form.addons, id]; refreshSheet(); return; }
   if (t.dataset.method) { form.method = form.method === t.dataset.method ? '' : t.dataset.method; refreshSheet(); return; }
   if (t.dataset.p) { period = t.dataset.p; renderMoney(); return; }
+  if (t.dataset.doc) { openDoc(docById(t.dataset.doc)); return; }
+  if (t.dataset.dk) { docKind = t.dataset.dk; renderDocs(); return; }
+  if (t.dataset.dsize) { setDocSize(t.dataset.dsize); return; }
+  if (t.dataset.dcar) { const c = clientByName(DF().client.value), v = c && c.vehicles.find(x => x.id === t.dataset.dcar); if (v) { DF().vehicle.value = v.desc; if (v.size && v.size !== dform.size) setDocSize(v.size); } return; }
+  if (t.dataset.pmethod) { payMethod = payMethod === t.dataset.pmethod ? '' : t.dataset.pmethod; payChips(); return; }
   const act = t.dataset.act;
   if (act === 'newJob') openJob();
   else if (act === 'closeSheet') closeSheet();
@@ -534,6 +850,25 @@ document.addEventListener('click', async e => {
   else if (act === 'delCar') { const id = t.closest('[data-carrow]').dataset.carrow; cars = cars.filter(v => v.id !== id); carRows(); }
   else if (act === 'deleteClient') { if (await confirmBox('Delete this client? Their jobs stay in your records.', 'Delete')) deleteClient(); }
   else if (act === 'exportClientsCsv') exportClientsCsv();
+  else if (act === 'newDoc') openDoc(null, { kind: docKind });
+  else if (act === 'quoteForClient') { const c = editingClient; closeSheet(); openDoc(null, { kind: 'quote', client: c }); }
+  else if (act === 'addLine') { dform.lines.push({ id: uid(), desc: '', qty: 1, price: '' }); lineRows(); const ins = $('#lineRows').querySelectorAll('[data-lf="desc"]'); ins[ins.length - 1].focus(); }
+  else if (act === 'delLine') { const id = t.closest('[data-line]').dataset.line; dform.lines = dform.lines.filter(l => l.id !== id); lineRows(); docTotalLive(); }
+  else if (act === 'deleteDoc') { if (await confirmBox('Delete this ' + DOC_LABEL[editingDoc.kind].toLowerCase() + '?' + (editingDoc.jobId ? ' The job it\'s linked to stays in your earnings.' : ''), 'Delete')) deleteDoc(); }
+  else if (act === 'previewDoc') previewDoc();
+  else if (act === 'backToDoc') openDoc(editingDoc);
+  else if (act === 'shareDoc') shareDoc();
+  else if (act === 'printDoc') window.print();
+  else if (act === 'markSent') setStatus('sent');
+  else if (act === 'acceptQuote') setStatus('accepted');
+  else if (act === 'declineQuote') setStatus('declined');
+  else if (act === 'reopenDoc') setStatus('sent');
+  else if (act === 'quoteToInvoice') quoteToInvoice();
+  else if (act === 'openInvoice') openDoc(docById(editingDoc.invoiceId));
+  else if (act === 'markPaid') openPay();
+  else if (act === 'unpayDoc') unpayDoc();
+  else if (act === 'openDocJob') { const j = S.jobs.find(x => x.id === editingDoc.jobId); if (j) openJob(j); }
+  else if (act === 'invoiceFromJob') invoiceFromJob();
   else if (act === 'deleteSaving') { if (await confirmBox('Delete this savings entry?', 'Delete')) deleteSaving(); }
   else if (act === 'exportJson') exportJson();
   else if (act === 'exportCsv') exportCsv();
@@ -550,6 +885,14 @@ document.addEventListener('click', async e => {
 $('#jobForm').addEventListener('submit', saveJob);
 $('#saveForm').addEventListener('submit', saveSaving);
 $('#clientForm').addEventListener('submit', saveClient);
+$('#docForm').addEventListener('submit', saveDoc);
+$('#payForm').addEventListener('submit', savePay);
+$('#addFromList').addEventListener('change', e => addFromList(e.target.value));
+$('#lineRows').addEventListener('input', e => { const row = e.target.closest('[data-line]'); const l = row && dform.lines.find(x => x.id === row.dataset.line); if (!l) return; const k = e.target.dataset.lf; l[k] = e.target.value; if (k === 'price') l.auto = false; docTotalLive(); });
+$('#docForm').elements.discount.addEventListener('input', docTotalLive);
+$('#docForm').elements.client.addEventListener('input', refreshDocCars);
+$('#docForm').elements.date.addEventListener('change', e => { if (dform.kind === 'invoice' && !editingDoc) DF().due.value = e.target.value; });
+document.querySelectorAll('[data-biz]').forEach(i => i.addEventListener('input', () => { const k = i.dataset.biz; S.settings.biz[k] = k === 'quoteDays' ? (parseInt(i.value, 10) || 14) : i.value; persist(); }));
 $('#carRows').addEventListener('input', e => { const row = e.target.closest('[data-carrow]'); const v = row && cars.find(x => x.id === row.dataset.carrow); if (v) v[e.target.dataset.cf] = e.target.value; });
 $('#carRows').addEventListener('change', e => { const row = e.target.closest('[data-carrow]'); const v = row && cars.find(x => x.id === row.dataset.carrow); if (v) v[e.target.dataset.cf] = e.target.value; });
 $('#jobForm').elements.client.addEventListener('input', refreshCars);
@@ -580,7 +923,7 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
 (async () => {
   const saved = await load();
   S = migrate(saved && saved.settings ? saved : freshState());
-  if (!saved || saved.v !== 2) persist();
+  if (!saved || saved.v !== 3) persist();
   const top = $('.top'), setTop = () => document.documentElement.style.setProperty('--toph', top.offsetHeight + 'px');
   setTop(); if ('ResizeObserver' in window) new ResizeObserver(setTop).observe(top);
   net(); route();
