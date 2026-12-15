@@ -204,3 +204,19 @@ button.wide,.sheet button.wide{width:100%;margin-top:10px}
   .noprint{display:none!important}
   .paper{box-shadow:none;margin:0;padding:0}
 }
+
+.addbtn.ghostbtn{background:transparent;color:var(--ink);border:1px solid var(--line)}
+#deskLink:empty{display:none}
+#deskLink a{display:block;text-align:center;margin-top:8px;font-weight:600;color:var(--green2);padding:8px}
+.dayh{font-weight:700;font-size:15px;margin:16px 2px 6px;display:flex;justify-content:space-between;color:var(--ink)}
+.dayh span{color:var(--muted);font-weight:600}
+.dayh.late{color:var(--bad)}
+.job .when{font-variant-numeric:tabular-nums;color:var(--green2);font-weight:700;margin-right:6px}
+.badge.cancel{background:color-mix(in srgb,var(--muted) 16%,transparent);color:var(--muted)}
+.prow-b{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;align-items:start;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card);margin-bottom:8px}
+.prow-b input{width:22px;height:22px;min-height:22px;margin:2px 0 0;accent-color:var(--green2)}
+.prow-b b{display:block}
+.prow-b .muted{font-size:14px}
+.prow-b.dupe{opacity:.65}
+.flag{display:inline-block;font-size:12px;font-weight:700;color:var(--bad);margin-left:4px}
+#bookTop:empty{display:none}
