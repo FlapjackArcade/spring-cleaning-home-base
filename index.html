@@ -305,18 +305,24 @@
     </div>
     <p class="muted" id="checkSub" style="margin:6px 2px 0"></p>
     <div class="ckprog"><div class="ckbar" id="checkBar"></div><span id="checkCount"></span></div>
-    <div class="seg" id="checkSeg" role="tablist"><button type="button" data-cv="3d">3D car</button><button type="button" data-cv="flat">Flat layout</button></div>
+    <div class="ckviews ckpkg" id="ckPkg" aria-label="Package"></div>
+    <div class="ckcards">
+      <div class="seg" id="checkSeg" role="tablist"><button type="button" data-cv="3d">3D</button><button type="button" data-cv="2d">2D sections</button></div>
+      <div class="seg small" id="ckSide" role="tablist"><button type="button" data-side="inside">Inside</button><button type="button" data-side="outside">Outside</button></div>
+    </div>
     <div class="ckstage">
       <svg id="car3d" viewBox="0 0 340 260" role="img" aria-label="3D car. Drag to turn it, tap a part to mark it."></svg>
+      <svg id="carIn" viewBox="0 0 340 260" role="img" aria-label="Inside the car in 3D. Drag to look around, tap a part to mark it." hidden></svg>
       <svg id="carFlat" viewBox="0 0 340 382" role="img" aria-label="The car unfolded flat. Tap a part to mark it." hidden></svg>
+      <svg id="carCabin" class="ckcabinin" viewBox="0 0 340 150" role="img" aria-label="Inside of the car from above. Tap a part to mark it." hidden></svg>
     </div>
     <div class="ckviews" id="ckViews"><button type="button" class="chip" data-ckv="driver">Driver side</button><button type="button" class="chip" data-ckv="front">Front</button><button type="button" class="chip" data-ckv="passenger">Passenger</button><button type="button" class="chip" data-ckv="back">Back</button><button type="button" class="chip" data-ckv="top">Top</button></div>
+    <div class="ckviews" id="ckViewsIn" hidden><button type="button" class="chip" data-ckvi="front">Dash</button><button type="button" class="chip" data-ckvi="up">Headliner</button><button type="button" class="chip" data-ckvi="driver">Driver door</button><button type="button" class="chip" data-ckvi="passenger">Passenger door</button><button type="button" class="chip" data-ckvi="floor">Floor</button><button type="button" class="chip" data-ckvi="back">Back seats</button><button type="button" class="chip" data-ckvi="cargo">Trunk</button></div>
     <p class="muted small center" id="ckHint"></p>
-    <p class="cklast" id="ckLast" aria-live="polite">&nbsp;</p>
-    <h3 class="sp">Inside</h3>
-    <svg id="carCabin" class="ckcabin" viewBox="0 0 340 150" role="img" aria-label="Inside of the car from above. Tap a part to mark it."></svg>
-    <div class="cklegend"><span><i class="ckdot"></i>Not started</span><span><i class="ckdot gold"></i>Almost done</span><span><i class="ckdot green"></i>Done</span></div>
-    <details class="cklist"><summary>All parts as a list</summary><div id="ckList"></div></details>
+    <div class="cklast" id="ckLast" aria-live="polite"></div>
+    <div class="cknext" id="ckNext"></div>
+    <div class="cklegend"><span><i class="ckdot"></i>Not started</span><span><i class="ckdot gold"></i>Almost done</span><span><i class="ckdot green"></i>Done</span><span><b class="ckdk">L M H</b>How dirty</span></div>
+    <div id="ckSecs" class="cksecs"></div>
     <div class="docacts"><button type="button" class="ghost" data-act="ckAllDone">Mark everything done</button><button type="button" class="ghost" data-act="ckClear">Start over</button></div>
     <p class="muted small center" style="margin-top:14px">Saved on this phone as you tap.</p>
   </div>

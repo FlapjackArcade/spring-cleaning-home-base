@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -890,50 +890,93 @@ function renderUpCard() {
 function safeUrl(u) { u = String(u || '').trim(); if (!u) return ''; if (!/^https?:\/\//i.test(u)) u = 'https://' + u; try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch (e) { return ''; } }
 
 /* ---------- car checklist ---------- */
-/* A checklist is { id, bookingId, jobId, clientId, client, vehicle, size, parts: { partId: 'gold' | 'green' } }.
+/* A checklist is { id, bookingId, jobId, clientId, client, vehicle, size, pkg, parts: { partId: 'gold' | 'green' }, dirt: { partId: 'light' | 'med' | 'heavy' } }.
    Parts that aren't started are left out, so the same record can later be shown read-only to the client. */
-let curCheck = null, checkBack = null, ckView = '3d', car3d = null, lastPart = '';
+let curCheck = null, checkBack = null, ckView = '3d', ckSide = 'inside', car3d = null, carIn = null, lastPart = '', ckOpen = new Set();
 const checkForBooking = b => S.checks.find(c => c.bookingId === b.id) || (b.jobId && S.checks.find(c => c.jobId === b.jobId)) || null;
 const checkForJob = j => S.checks.find(c => c.jobId === j.id) || (() => { const b = S.bookings.find(x => x.jobId === j.id); return b ? S.checks.find(c => c.bookingId === b.id) : null; })() || null;
+const DIRT_KEYS = ['light', 'med', 'heavy'];
+function guessPkg(name) { name = String(name || '').toLowerCase(); return /refresh/.test(name) ? 'refresh' : /maint/.test(name) ? 'maint' : 'full'; }
+const pkgOf = ch => HBCar.PKG[ch && ch.pkg] ? ch.pkg : 'full';
+const pkgParts = ch => HBCar.PKG[pkgOf(ch)].parts;
+const inPkg = (ch, id) => pkgParts(ch).includes(id);
 function checkCounts(ch) {
-  const v = Object.values(ch ? ch.parts : {}), all = HBCar.PARTS.length, green = v.filter(x => x === 'green').length, gold = v.filter(x => x === 'gold').length;
+  const list = pkgParts(ch), parts = ch ? ch.parts : {}, all = list.length;
+  const green = list.filter(p => parts[p] === 'green').length, gold = list.filter(p => parts[p] === 'gold').length;
   return { all, green, gold, any: green + gold > 0, short: green === all ? 'all done' : `${green} of ${all} done${gold ? ', ' + gold + ' almost' : ''}` };
 }
 function ckDots(ch) {
   const c = checkCounts(ch), w = n => (n / c.all * 100).toFixed(1);
   return `<span class="ckpie" aria-hidden="true"><i class="g" style="width:${w(c.green)}%"></i><i class="y" style="width:${w(c.gold)}%"></i></span>`;
 }
+/* what the drawings show: the part's state, or 'off' when this package leaves it out */
+function viewStates(ch) {
+  const pk = pkgParts(ch), out = {};
+  for (const p of HBCar.PARTS) out[p.id] = pk.includes(p.id) ? ch.parts[p.id] : 'off';
+  return out;
+}
+const nextPart = ch => HBCar.ORDER.find(p => inPkg(ch, p) && ch.parts[p] !== 'green') || '';
+const sectionOf = id => HBCar.SECTIONS.find(s => s.parts.includes(id));
+const stateWord = s => s === 'green' ? 'Done' : s === 'gold' ? 'Almost done' : 'Not started';
 function openCheck(src, back) {
   const b = src.booking, j = src.job;
   let ch = b ? checkForBooking(b) : checkForJob(j);
   if (!ch) {
     const from = b || j, c = clientById(from.clientId);
-    ch = { id: uid(), bookingId: b ? b.id : (S.bookings.find(x => x.jobId === j.id) || {}).id || '', jobId: j ? j.id : b.jobId || '', clientId: from.clientId || '', client: (c && c.name) || from.client || '', vehicle: from.vehicle || '', size: from.size || '', parts: {}, createdAt: now(), updatedAt: now(), fresh: true };
+    ch = { id: uid(), bookingId: b ? b.id : (S.bookings.find(x => x.jobId === j.id) || {}).id || '', jobId: j ? j.id : b.jobId || '', clientId: from.clientId || '', client: (c && c.name) || from.client || '', vehicle: from.vehicle || '', size: from.size || '',
+      pkg: guessPkg(from.serviceName || svcName(from.serviceId)), parts: {}, dirt: {}, createdAt: now(), updatedAt: now(), fresh: true };
   }
-  curCheck = ch; checkBack = back || null; lastPart = '';
+  ch.dirt ||= {}; if (!HBCar.PKG[ch.pkg]) ch.pkg = 'full';
+  curCheck = ch; checkBack = back || null; lastPart = ''; ckOpen = new Set();
+  const np = nextPart(ch); if (np) ckOpen.add(sectionOf(np).id);
+  ckSide = np && sectionOf(np).side === 'outside' ? 'outside' : 'inside';
   $('#checkBack').hidden = !back;
-  if (!car3d) car3d = HBCar.attach3D($('#car3d'), () => curCheck ? curCheck.parts : {});
-  else car3d.reset();
+  const get = () => curCheck ? viewStates(curCheck) : {};
+  if (!car3d) { car3d = HBCar.attach3D($('#car3d'), get); carIn = HBCar.attachInside($('#carIn'), get); }
+  else { car3d.reset(); carIn.reset(); }
   openSheet('#checkSheet');
   renderCheck();
 }
+function partRow(ch, id) {
+  const s = ch.parts[id], d = ch.dirt[id], on = inPkg(ch, id);
+  return `<div class="ckrow2${on ? '' : ' off'}${lastPart === id ? ' last' : ''}"><button type="button" class="ckname" data-part="${id}"><i class="ckdot ${s || ''}"></i><span>${esc(HBCar.LABEL[id])}</span></button>` +
+    (on ? `<span class="ckdirt" role="group" aria-label="How dirty">${DIRT_KEYS.map(k => `<button type="button" class="${d === k ? 'on ' + k : ''}" data-dirt="${k}" data-dpart="${id}" aria-pressed="${d === k}">${HBCar.DIRT[k].name[0]}</button>`).join('')}</span>` : '<span class="muted small">Not in package</span>') + '</div>';
+}
 function renderCheck() {
   const ch = curCheck; if (!ch) return;
-  const c = checkCounts(ch);
+  const c = checkCounts(ch), vs = viewStates(ch);
   $('#checkTitle').textContent = ch.client ? firstName(ch.client) + "'s car" : 'Car checklist';
   $('#checkSub').textContent = [ch.vehicle, sizeName(ch.size)].filter(Boolean).join(' · ') || 'Tap a part once when it\'s almost done, and again when it\'s done.';
   $('#checkCount').textContent = c.green === c.all ? 'Every part is done' : `${c.green} of ${c.all} done` + (c.gold ? ` · ${c.gold} almost` : '');
   $('#checkBar').innerHTML = `<i class="g" style="width:${(c.green / c.all * 100).toFixed(1)}%"></i><i class="y" style="width:${(c.gold / c.all * 100).toFixed(1)}%"></i>`;
+  $('#ckPkg').innerHTML = Object.entries(HBCar.PKG).map(([k, p]) => `<button type="button" class="chip${pkgOf(ch) === k ? ' on' : ''}" data-pkg="${k}">${esc(p.name)}</button>`).join('');
   document.querySelectorAll('#checkSeg button').forEach(x => x.classList.toggle('on', x.dataset.cv === ckView));
-  $('#car3d').hidden = ckView !== '3d'; $('#carFlat').hidden = ckView !== 'flat'; $('#ckViews').hidden = ckView !== '3d';
-  $('#ckHint').textContent = ckView === '3d' ? 'Drag to turn the car. Tap a part: once for gold, again for green.' : 'Tap a part: once for gold, again for green, again to clear.';
-  if (ckView === '3d') car3d.redraw(); else HBCar.drawFlat($('#carFlat'), ch.parts);
-  HBCar.drawCabin($('#carCabin'), ch.parts);
-  const st = lastPart && ch.parts[lastPart];
-  $('#ckLast').innerHTML = lastPart ? `<b>${esc(HBCar.LABEL[lastPart])}</b> <span class="ckstate ${st || 'none'}">${st === 'green' ? 'Done' : st === 'gold' ? 'Almost done' : 'Not started'}</span>` : '&nbsp;';
-  const row = p => { const s = ch.parts[p.id]; return `<button type="button" class="ckrow" data-part="${p.id}"><span>${esc(p.label)}</span><span class="ckstate ${s || 'none'}">${s === 'green' ? 'Done' : s === 'gold' ? 'Almost' : 'Not started'}</span></button>`; };
-  $('#ckList').innerHTML = `<h4>Outside</h4>${HBCar.PARTS.filter(p => p.area === 'outside').map(row).join('')}<h4>Inside</h4>${HBCar.PARTS.filter(p => p.area === 'inside').map(row).join('')}`;
-  $('#ckList').previousElementSibling.textContent = `All ${c.all} parts as a list`;
+  document.querySelectorAll('#ckSide button').forEach(x => x.classList.toggle('on', x.dataset.side === ckSide));
+  const is3d = ckView === '3d', out = ckSide === 'outside';
+  /* svg elements have no .hidden property in Safari, so set the attribute itself */
+  const show = (sel, on) => $(sel).toggleAttribute('hidden', !on);
+  show('#car3d', is3d && out); show('#carIn', is3d && !out); show('#carFlat', !is3d && out); show('#carCabin', !is3d && !out);
+  $('#ckViews').hidden = !(is3d && out); $('#ckViewsIn').hidden = !(is3d && !out);
+  $('#ckHint').textContent = is3d ? (out ? 'Drag to turn the car. Tap a part: once for gold, again for green.' : 'Drag to look around. Tap a part: once for gold, again for green.') : 'Tap a part, or open a section below.';
+  if (is3d) (out ? car3d : carIn).redraw(); else if (out) HBCar.drawFlat($('#carFlat'), vs); else HBCar.drawCabin($('#carCabin'), vs);
+  // the part you just tapped, with its dirt level
+  if (lastPart) {
+    const st = ch.parts[lastPart], d = ch.dirt[lastPart];
+    $('#ckLast').innerHTML = `<div class="cklasthead"><b>${esc(HBCar.LABEL[lastPart])}</b><span class="ckstate ${st || 'none'}">${stateWord(st)}</span></div>
+      <div class="ckdirt big" role="group" aria-label="How dirty was it">${DIRT_KEYS.map(k => `<button type="button" class="${d === k ? 'on ' + k : ''}" data-dirt="${k}" data-dpart="${lastPart}" aria-pressed="${d === k}">${HBCar.DIRT[k].name}</button>`).join('')}</div>
+      <p class="muted small">${d ? esc(HBCar.DIRT[d].hint) : 'How dirty was it? This will help work out how much product a car takes.'}</p>`;
+  } else $('#ckLast').innerHTML = '';
+  // what to do next, in your order
+  const np = nextPart(ch), ns = np && sectionOf(np);
+  $('#ckNext').innerHTML = np ? `<div><span class="muted small">Next up</span><b>${esc(HBCar.LABEL[np])}</b><span class="muted small">${esc(ns.tips[0])}</span></div><button type="button" class="ghost" data-act="ckGoNext">Show me</button>` : '<div><b>Every part in this package is done</b><span class="muted small">Nice work.</span></div>';
+  // sections with dropdowns, in work order
+  const secs = HBCar.SECTIONS.filter(s => s.side === ckSide || s.side === 'both');
+  $('#ckSecs').innerHTML = secs.map(s => {
+    const pk = s.parts.filter(p => inPkg(ch, p)), g = pk.filter(p => ch.parts[p] === 'green').length, y = pk.filter(p => ch.parts[p] === 'gold').length;
+    const tag = !pk.length ? '<span class="muted small">Not in package</span>' : g === pk.length ? '<span class="ckstate green">Done</span>' : `<span class="ckcount">${g}/${pk.length}${y ? ' · ' + y + ' almost' : ''}</span>`;
+    return `<details class="cksec${pk.length ? '' : ' off'}" data-sec="${s.id}"${ckOpen.has(s.id) ? ' open' : ''}><summary><span>${esc(s.name)}</span>${tag}</summary>
+      <ul class="cktips">${s.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>${s.parts.map(p => partRow(ch, p)).join('')}</details>`;
+  }).join('');
 }
 function storeCheck() {
   const ch = curCheck; ch.updatedAt = now();
@@ -942,13 +985,32 @@ function storeCheck() {
 }
 function tapPart(id) {
   const ch = curCheck; if (!ch || !HBCar.LABEL[id]) return;
+  if (!inPkg(ch, id)) { lastPart = ''; renderCheck(); toast(`${HBCar.LABEL[id]} isn't part of ${HBCar.PKG[pkgOf(ch)].name}. Switch to Full detail at the top to include it.`); return; }
   const next = { undefined: 'gold', gold: 'green', green: undefined }[ch.parts[id]];
   if (next) ch.parts[id] = next; else delete ch.parts[id];
+  lastPart = id; const s = sectionOf(id); if (s) ckOpen.add(s.id);
+  storeCheck(); renderCheck();
+}
+function setDirt(id, level) {
+  const ch = curCheck; if (!ch || !HBCar.LABEL[id] || !DIRT_KEYS.includes(level)) return;
+  if (ch.dirt[id] === level) delete ch.dirt[id]; else ch.dirt[id] = level;
   lastPart = id; storeCheck(); renderCheck();
+}
+function setPkg(k) {
+  const ch = curCheck; if (!ch || !HBCar.PKG[k] || ch.pkg === k) return;
+  ch.pkg = k; storeCheck(); renderCheck();
+}
+function goNext() {
+  const ch = curCheck, np = ch && nextPart(ch); if (!np) return;
+  const s = sectionOf(np); lastPart = np; ckOpen.add(s.id);
+  ckSide = s.side === 'outside' || (s.side === 'both' && np !== 'glass_in' && np !== 'final') ? 'outside' : 'inside';
+  renderCheck();
+  if (ckView === '3d') { const v = HBCar.viewFor(np), cam = ckSide === 'outside' ? car3d : carIn; if (cam.has(v)) cam.setView(v); }
+  else { const el = document.querySelector(`#ckSecs [data-sec="${s.id}"]`); if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 }
 function setAllParts(val) {
   const ch = curCheck, before = { ...ch.parts };
-  ch.parts = val ? Object.fromEntries(HBCar.PARTS.map(p => [p.id, val])) : {};
+  ch.parts = val ? Object.fromEntries(pkgParts(ch).map(p => [p, val])) : {};
   lastPart = ''; storeCheck(); renderCheck();
   toast(val ? 'Every part marked done' : 'Checklist cleared', 'Undo', () => { ch.parts = before; storeCheck(); if (curCheck === ch && !$('#checkSheet').hidden) renderCheck(); render(); });
 }
@@ -1285,7 +1347,9 @@ async function importFile(file) {
   const [bookings, ab] = mergeList(S.bookings || [], (data.bookings || []).filter(cleanBooking));
   const [expenses, ax] = mergeList(S.expenses || [], (data.expenses || []).filter(x => clean(x) && typeof x.amount === 'number'));
   const cleanCheck = x => x && typeof x.id === 'string' && x.parts && typeof x.parts === 'object' && !Array.isArray(x.parts);
-  const [checks, ak] = mergeList(S.checks || [], (data.checks || []).filter(cleanCheck).map(x => ({ ...x, parts: Object.fromEntries(Object.entries(x.parts).filter(([k, v]) => HBCar.LABEL[k] && (v === 'gold' || v === 'green'))) })));
+  const [checks, ak] = mergeList(S.checks || [], (data.checks || []).filter(cleanCheck).map(x => ({ ...x, pkg: HBCar.PKG[x.pkg] ? x.pkg : 'full',
+    parts: Object.fromEntries(Object.entries(x.parts).filter(([k, v]) => HBCar.LABEL[k] && (v === 'gold' || v === 'green'))),
+    dirt: Object.fromEntries(Object.entries(x.dirt && typeof x.dirt === 'object' && !Array.isArray(x.dirt) ? x.dirt : {}).filter(([k, v]) => HBCar.LABEL[k] && DIRT_KEYS.includes(v))) })));
   S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; S.expenses = expenses; S.checks = checks; migrate(S); fixNumbers();
   if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, remindDays: Number.isFinite(Number(st.remindDays)) && st.remindDays !== null ? Number(st.remindDays) : S.settings.remindDays, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
   persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'}, ${ax} ${ax === 1 ? 'expense' : 'expenses'}${ak ? ', ' : ' and '}${as} savings ${as === 1 ? 'entry' : 'entries'}${ak ? ` and ${ak} car ${ak === 1 ? 'checklist' : 'checklists'}` : ''}.`);
@@ -1306,10 +1370,18 @@ function onPriceInput(e) {
 }
 
 /* ---------- events ---------- */
+document.addEventListener('toggle', e => {
+  const d = e.target; if (!d.matches || !d.matches('#ckSecs details')) return;
+  if (d.open) ckOpen.add(d.dataset.sec); else ckOpen.delete(d.dataset.sec);
+}, true);
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-part],[data-cv],[data-ckv],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar]');
+  const t = e.target.closest('[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar]');
   if (!t) return;
+  if (t.dataset.dirt) { setDirt(t.dataset.dpart, t.dataset.dirt); return; }
   if (t.hasAttribute('data-part')) { tapPart(t.getAttribute('data-part')); return; }
+  if (t.dataset.side) { ckSide = t.dataset.side; renderCheck(); return; }
+  if (t.dataset.pkg) { setPkg(t.dataset.pkg); return; }
+  if (t.dataset.ckvi) { if (carIn) carIn.setView(t.dataset.ckvi); return; }
   if (t.dataset.cv) { ckView = t.dataset.cv; renderCheck(); return; }
   if (t.dataset.ckv) { if (car3d) car3d.setView(t.dataset.ckv); return; }
   if (t.dataset.job) { openJob(S.jobs.find(j => j.id === t.dataset.job)); return; }
@@ -1340,6 +1412,7 @@ document.addEventListener('click', async e => {
   else if (act === 'jobCheck') { const j = editingJob; if (j) openCheck({ job: j }, () => openJob(S.jobs.find(x => x.id === j.id) || j)); }
   else if (act === 'closeCheck') closeCheck();
   else if (act === 'ckAllDone') setAllParts('green');
+  else if (act === 'ckGoNext') goNext();
   else if (act === 'ckClear') { if (!curCheck || !checkCounts(curCheck).any || await confirmBox('Clear every part on this checklist?', 'Clear')) setAllParts(null); }
   else if (act === 'deleteJob') { if (await confirmBox('Delete this job?', 'Delete')) deleteJob(); }
   else if (act === 'useSuggest') { const sg = suggested(); if (sg) { F().amount.value = sg.total; form.amountTouched = false; refreshSheet(); } }
