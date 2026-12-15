@@ -293,3 +293,6 @@ button.wide,.sheet button.wide{width:100%;margin-top:10px}
 .card .mini button.ckmini{background:color-mix(in srgb,var(--green2) 12%,transparent);color:var(--ink);gap:8px}
 .ckpie{display:inline-flex;width:34px;height:8px;border-radius:99px;overflow:hidden;background:color-mix(in srgb,var(--muted) 22%,transparent)}
 @media (prefers-reduced-motion:reduce){.ckbar i,.ckpie i,.ckstage .pc{transition:none}}
+
+/* 1.5.1 */
+#copyBanner a{color:inherit;text-decoration:underline;font-weight:800}
