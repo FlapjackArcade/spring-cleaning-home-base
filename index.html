@@ -34,6 +34,7 @@
         <div><small>This month</small><strong id="hMonth">$0</strong><span id="hMonthJobs">0 jobs</span></div>
       </div>
       <button class="big" data-act="newJob">Log a finished job</button>
+      <button class="heroalt" data-act="newExpense">Add an expense: gas, supplies, gear</button>
     </div>
     <div class="card" id="upCard" hidden></div>
     <div class="card" id="dueCard" hidden></div>
@@ -75,8 +76,10 @@
     <div class="seg" role="tablist" id="periodSeg">
       <button data-p="week" class="on">Weeks</button><button data-p="month">Months</button>
     </div>
-    <div class="card"><h3 id="barsTitle">Last 8 weeks</h3><div id="bars" class="bars"></div></div>
+    <div class="card"><h3 id="barsTitle">Last 8 weeks</h3><div id="bars" class="bars"></div>
+      <p class="barkey muted small" id="barsKey" hidden><i class="k1"></i>What you kept <i class="k2"></i>Went to expenses</p></div>
     <div class="card" id="breakdown"></div>
+    <div class="card" id="expBlock"></div>
     <div class="card" id="savingsBlock"></div>
   </section>
 
@@ -89,6 +92,10 @@
         <li><b>Clients</b><span class="tag ok">Ready</span></li>
         <li><b>Invoices and quotes</b><span class="tag ok">Ready</span></li>
         <li><b>Bookings from your booking desk</b><span class="tag ok">Ready</span></li>
+        <li><b>Expenses and what you kept</b><span class="tag ok">Ready</span></li>
+        <li><b>Repeat client reminders</b><span class="tag ok">Ready</span></li>
+        <li><b>Send invoices by text or email</b><span class="tag ok">Ready</span></li>
+        <li><b>Car checklist</b><span class="tag">Next</span></li>
       </ul>
       <p class="muted">New tools show up as tabs in this same app, so there is only ever one app to open.</p>
     </div>
@@ -109,6 +116,13 @@
       <h3>Booking desk</h3>
       <p class="muted">Paste the web address of the page where you see new bookings. Home Base then shows a button to open it, so you can copy bookings and paste them in.</p>
       <label class="field"><span>Booking desk address</span><input data-biz="desk" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="https://"></label>
+    </div>
+    <div class="card">
+      <h3>Repeat clients</h3>
+      <p class="muted">Clients on a maintenance plan show up on Home when their next visit is close. Logging a maintenance service puts a client on that plan for you.</p>
+      <label class="field"><span>Remind me this many days before they're due</span><input id="remindDays" type="number" inputmode="numeric" min="0" max="30" step="1"></label>
+      <label class="field"><span>Reminder text</span><textarea data-biz="remindText" rows="3"></textarea></label>
+      <p class="muted small">{first} becomes their first name, {date} the day they're due, and {business} your business name. Nothing sends by itself: the text opens in Messages for you to send.</p>
     </div>
     <div class="card">
       <h3>Savings goal</h3>
@@ -132,6 +146,7 @@
         <button data-act="exportJson">Save a backup file</button>
         <button class="ghost" data-act="exportCsv">Jobs spreadsheet</button>
         <button class="ghost" data-act="exportClientsCsv">Clients spreadsheet</button>
+        <button class="ghost" data-act="exportExpCsv">Expenses spreadsheet</button>
       </div>
       <label class="filebtn">Restore from a backup file<input type="file" id="importFile" accept=".json,application/json"></label>
       <p class="muted small">Restoring adds jobs and clients from the file to what is already here. Nothing gets doubled up.</p>
@@ -149,7 +164,7 @@
 <nav class="tabs">
   <a href="#home" data-v="home"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
   <a href="#jobs" data-v="jobs"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>Jobs</a>
-  <a href="#clients" data-v="clients"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.6c2 .6 3.2 2.4 3.5 5.4"/></svg>Clients</a>
+  <a href="#clients" data-v="clients"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.6c2 .6 3.2 2.4 3.5 5.4"/></svg>Clients<i class="tabdot" id="clientDot" hidden></i></a>
   <a href="#docs" data-v="docs"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/></svg>Invoices</a>
   <a href="#money" data-v="money"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Money</a>
   <a href="#more" data-v="more"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>More</a>
@@ -204,6 +219,24 @@
   </form>
 </div>
 
+<div class="sheet" id="expSheet" hidden>
+  <form id="expForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b id="expTitle">Add an expense</b>
+      <button type="submit" class="link strong">Save</button>
+    </div>
+    <div class="grid2">
+      <label class="field"><span>Date</span><input name="date" type="date" required></label>
+      <label class="field"><span>Amount ($)</span><input name="amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" required></label>
+    </div>
+    <div class="field"><span>What kind</span><div class="chips" id="expCats"></div></div>
+    <label class="field"><span>What for</span><input name="note" autocomplete="off" placeholder="e.g. Towels and APC, gas for the Surprise job"></label>
+    <button type="submit" class="savebig">Save expense</button>
+    <button type="button" class="danger" id="delExp" data-act="deleteExpense" hidden>Delete this expense</button>
+  </form>
+</div>
+
 <div class="sheet" id="clientSheet" hidden>
   <form id="clientForm" class="sheet-body" novalidate>
     <div class="sheet-head">
@@ -219,7 +252,7 @@
     </div>
     <label class="field"><span>Area or address</span><input name="area" autocomplete="off" placeholder="e.g. Peoria, near Lake Pleasant"></label>
     <label class="field"><span>Maintenance plan</span>
-      <select name="plan"><option value="">None</option><option value="14">Every 2 weeks</option><option value="30">Every month</option></select></label>
+      <select name="plan"><option value="">None</option><option value="14">Every 2 weeks</option><option value="21">Every 3 weeks</option><option value="30">Every month</option><option value="60">Every 2 months</option></select></label>
     <div class="field"><span>Cars</span><div id="carRows"></div><button type="button" class="ghost sm" data-act="addCar">Add a car</button></div>
     <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Gate code, where to park, what they care about"></textarea></label>
     <button type="submit" class="savebig">Save client</button>
@@ -337,11 +370,15 @@
       <span style="width:52px"></span>
     </div>
     <div id="paper" class="paper"></div>
+    <div class="sendrow noprint">
+      <a id="sendText" data-act="sentVia" href="sms:">Text it</a>
+      <a id="sendMail" data-act="sentVia" href="mailto:">Email it</a>
+    </div>
+    <p class="muted small noprint" id="sendTo"></p>
     <div class="btnrow noprint">
-      <button type="button" data-act="shareDoc">Share as text</button>
+      <button type="button" class="ghost" data-act="shareDoc">Share another way</button>
       <button type="button" class="ghost" data-act="printDoc">Print or save PDF</button>
     </div>
-    <p class="muted small noprint">Sharing opens your phone's share menu. Nothing goes out until you pick who to send it to and send it yourself.</p>
   </div>
 </div>
 

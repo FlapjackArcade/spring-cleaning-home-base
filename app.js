@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -12,14 +12,17 @@ const DEFAULT_ADDONS = [
   ['Headlights', 75], ['Engine bay', 59], ['Clay + sealant', 45], ['Leather', 35], ['Enzyme odor', 35],
   ['Trim', 30], ['Pet hair', 25], ['Heavy soil', 25], ['Travel 10-20 mi', 15], ['Travel 20-30 mi', 25]
 ];
+const EXP_CATS = ['Supplies', 'Gas', 'Equipment', 'Fees', 'Other'];
+const PLANS = { '14': 'Every 2 weeks', '21': 'Every 3 weeks', '30': 'Every month', '60': 'Every 2 months' };
+const PLAN_SHORT = { '14': '2 wk', '21': '3 wk', '30': 'Monthly', '60': '2 mo' };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const now = () => new Date().toISOString();
 
 function freshState() {
   return {
-    v: 4, jobs: [], savings: [], clients: [], docs: [], bookings: [],
+    v: 5, jobs: [], savings: [], clients: [], docs: [], bookings: [], expenses: [],
     settings: {
-      goal: 500, weekStart: 1, lastBackup: null, nextInvoice: 1001, nextQuote: 1001, biz: { ...BIZ_DEFAULT },
+      goal: 500, weekStart: 1, lastBackup: null, remindDays: 3, nextInvoice: 1001, nextQuote: 1001, biz: { ...BIZ_DEFAULT },
       services: DEFAULT_SERVICES.map(([name, a, b, c]) => ({ id: uid(), name, prices: { sedan: a, two: b, three: c } })),
       addons: DEFAULT_ADDONS.map(([name, price]) => ({ id: uid(), name, price }))
     }
@@ -83,6 +86,9 @@ const monthKey = s => s.slice(0, 7);
 const monthName = (k, short) => { const [y, m] = k.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-US', short ? { month: 'short' } : { month: 'long', year: 'numeric' }); };
 const shortDate = s => parse(s).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const total = j => r2((j.amount || 0) + (j.tip || 0));
+const moneyS = n => n < 0 ? '−' + money(-n) : money(n);
+function expBetween(a, b) { return S.expenses.filter(x => { const d = parse(x.date); return d >= a && d < b; }); }
+function keptBetween(a, b) { return r2(sum(jobsBetween(a, b), total) - sum(expBetween(a, b), x => x.amount || 0)); }
 const sum = (arr, f) => r2(arr.reduce((a, x) => a + f(x), 0));
 const sizeName = k => (SIZES.find(s => s[0] === k) || [, ''])[1];
 const svcName = id => (S.settings.services.find(s => s.id === id) || {}).name || '';
@@ -110,7 +116,8 @@ function ensureClient(name, vehicle, size) {
 }
 /* Version 1.0 kept only a client name on each job. Build the client list from those names, keeping every job as it was. */
 function migrate(st) {
-  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= []; st.bookings ||= [];
+  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= []; st.bookings ||= []; st.expenses ||= [];
+  if (st.settings.remindDays == null) st.settings.remindDays = 3;
   st.settings.biz = { ...BIZ_DEFAULT, ...(st.settings.biz || {}) };
   st.settings.nextInvoice ||= 1001; st.settings.nextQuote ||= 1001;
   st.clients.forEach(c => { c.vehicles ||= []; });
@@ -121,19 +128,43 @@ function migrate(st) {
     j.clientId = c ? c.id : '';
   });
   S = before;
-  st.v = 4;
+  st.v = 5;
   return st;
 }
 const clientJobs = c => S.jobs.filter(j => j.clientId === c.id);
+/* A repeat client is due when their plan's next visit is within the reminder window,
+   unless they already have a booking coming up or you skipped this visit. */
 function clientStats(c) {
   const js = clientJobs(c).sort((a, b) => b.date.localeCompare(a.date));
-  const last = js[0] ? js[0].date : null;
+  const last = js[0] ? js[0].date : null, t = today();
+  const booked = S.bookings.filter(b => b.clientId === c.id && b.status === 'booked' && b.date >= t).sort(byWhen)[0] || null;
   let next = null, due = false;
-  if (c.plan && last) { const d = parse(last); d.setDate(d.getDate() + Number(c.plan)); next = ymd(d); due = d <= addDays(new Date(), 2); }
-  return { js, spent: sum(js, total), last, next, due };
+  if (c.plan && last) {
+    const d = parse(last); d.setDate(d.getDate() + Number(c.plan)); next = ymd(d);
+    const ahead = Number(S.settings.remindDays ?? 3);
+    due = !booked && !(c.skipUntil && c.skipUntil >= next) && d <= addDays(new Date(), ahead);
+  }
+  return { js, spent: sum(js, total), last, next, due, booked };
+}
+const dueClients = () => S.clients.filter(c => c.plan).map(c => [c, clientStats(c)]).filter(([, st]) => st.due).sort((a, b) => a[1].next.localeCompare(b[1].next));
+const firstName = n => String(n || '').trim().split(/\s+/)[0] || 'there';
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/* Links that open Messages or Mail with the words filled in. Nothing is sent until you press Send there. */
+function smsTo(phone, body) { const n = phone ? String(phone).replace(/[^\d+]/g, '') : ''; return 'sms:' + n + (body ? (isIOS() ? '&' : '?') + 'body=' + encodeURIComponent(body) : ''); }
+function mailTo(email, subject, body) { return 'mailto:' + encodeURIComponent(String(email || '').trim()).replace(/%40/g, '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body); }
+const fillIn = (tpl, vals) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => vals[k] != null ? vals[k] : m);
+function reminderText(c, st) {
+  return fillIn(S.settings.biz.remindText || BIZ_DEFAULT.remindText, { first: firstName(c.name), name: c.name, date: st.next ? parse(st.next).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) : 'soon', business: S.settings.biz.name || 'Spring Cleaning' });
+}
+function planFromService(name) {
+  const n = String(name || '').toLowerCase();
+  if (/bi-?weekly|every\s*(2|two)\s*w|2\s*-?\s*wk/.test(n)) return '14';
+  if (/monthly|every\s*month/.test(n)) return '30';
+  return '';
 }
 function addDays(d, n) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() + n); return x; }
 function dueText(st) {
+  if (st.booked) return 'Booked ' + dayLabel(st.booked.date) + (st.booked.time ? ' at ' + time12(st.booked.time) : '');
   if (!st.next) return '';
   const days = Math.round((parse(st.next) - addDays(new Date(), 0)) / 864e5);
   return days < 0 ? 'Visit was due ' + shortDate(st.next) : days === 0 ? 'Visit due today' : (st.due ? 'Visit due ' : 'Next visit ') + shortDate(st.next);
@@ -158,12 +189,15 @@ function renderHome() {
   const wk = jobsBetween(...weekRange()), mo = jobsBetween(...monthRange());
   $('#hWeek').textContent = money(sum(wk, total)); $('#hWeekJobs').textContent = wk.length + (wk.length === 1 ? ' job' : ' jobs');
   $('#hMonth').textContent = money(sum(mo, total)); $('#hMonthJobs').textContent = mo.length + (mo.length === 1 ? ' job' : ' jobs');
+  const wr = weekRange(), mr = monthRange();
+  if (expBetween(...wr).length) $('#hWeekJobs').textContent += ' · kept ' + moneyS(keptBetween(...wr));
+  if (expBetween(...mr).length) $('#hMonthJobs').textContent += ' · kept ' + moneyS(keptBetween(...mr));
   $('#saveCard').innerHTML = savingsSummary();
   renderUnpaidCard();
   renderUpCard();
-  const due = S.clients.filter(c => c.plan).map(c => [c, clientStats(c)]).filter(([, st]) => st.due).sort((a, b) => a[1].next.localeCompare(b[1].next));
+  const due = dueClients();
   $('#dueCard').hidden = !due.length;
-  if (due.length) $('#dueCard').innerHTML = `<h3 style="margin:0">Due for a visit</h3><div class="duelist">${due.slice(0, 4).map(([c, st]) => `<button class="job" data-client="${esc(c.id)}"><b>${esc(c.name)}</b><span class="amt"><span class="badge due">Due</span></span><span class="sub">${esc(dueText(st))}${c.phone ? ' · ' + esc(c.phone) : ''}</span></button>`).join('')}</div>`;
+  if (due.length) $('#dueCard').innerHTML = `<h3 style="margin:0">Repeat clients due</h3><p class="muted small" style="margin:2px 0 0">Text them a reminder, book them, or skip this visit.</p><div class="duelist">${due.slice(0, 5).map(([c, st]) => dueRow(c, st)).join('')}</div>${due.length > 5 ? `<p class="small" style="margin:10px 0 0"><a href="#clients">${due.length - 5} more on Clients</a></p>` : ''}`;
   const recent = sortedJobs().slice(0, 6);
   $('#recent').innerHTML = recent.length ? recent.map(jobRow).join('') : `<div class="empty">No jobs yet. Tap <b>Log a finished job</b> after your next detail.</div>`;
   const nudge = $('#backupNudge');
@@ -174,6 +208,10 @@ function renderHome() {
   } else nudge.hidden = true;
 }
 
+function dueRow(c, st) {
+  return `<div class="duerow"><button class="job" data-client="${esc(c.id)}"><b>${esc(c.name)}</b><span class="amt"><span class="badge due">Due</span></span><span class="sub">${esc(dueText(st))} · ${esc(PLANS[c.plan] || '')}</span></button>
+    <div class="mini">${c.phone ? `<a href="${esc(smsTo(c.phone, reminderText(c, st)))}" data-act="remindSent" data-cid="${esc(c.id)}">Text reminder</a>` : `<span class="muted small">No phone saved</span>`}<button type="button" data-act="bookDue" data-cid="${esc(c.id)}">Book</button><button type="button" class="ghost" data-act="skipDue" data-cid="${esc(c.id)}">Skip this time</button></div></div>`;
+}
 function savingsSummary() {
   const key = ymd(new Date()).slice(0, 7), goal = S.settings.goal || 0, got = savedInMonth(key);
   const pct = goal ? Math.min(100, got / goal * 100) : 0;
@@ -182,9 +220,11 @@ function savingsSummary() {
   if (!goal) line = 'Set a monthly goal under More.';
   else if (got >= goal) line = 'Goal reached for ' + monthName(key, true) + '. Nice work.';
   else line = money(goal - got) + ' to go, with ' + left + (left === 1 ? ' day' : ' days') + ' left this month.';
+  const mr = monthRange(), spent = sum(expBetween(...mr), x => x.amount || 0);
+  const keptLine = spent ? `<div class="muted small" style="margin-top:4px">After ${money(spent)} in expenses, you kept ${moneyS(keptBetween(...mr))} from jobs this month.</div>` : '';
   return `<div class="save-top"><h3 style="margin:0">Savings this month</h3><strong>${money(got)} <span class="muted" style="font-size:16px;font-weight:600">of ${money(goal)}</span></strong></div>
     <div class="progress" role="progressbar" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
-    <div class="muted">${esc(line)}</div>`;
+    <div class="muted">${esc(line)}</div>${keptLine}`;
 }
 
 function renderJobs() {
@@ -206,11 +246,12 @@ function renderClients() {
   const q = norm($('#clientSearch').value);
   let list = S.clients.map(c => [c, clientStats(c)]);
   if (q) list = list.filter(([c]) => norm([c.name, c.phone, c.email, c.area, c.notes, c.vehicles.map(v => v.desc).join(' ')].join(' ')).includes(q));
+  const dueN = list.filter(([, st]) => st.due).length;
   list.sort((a, b) => (b[1].due - a[1].due) || (b[1].last || '').localeCompare(a[1].last || '') || a[0].name.localeCompare(b[0].name));
   if (!list.length) { $('#clientList').innerHTML = `<div class="empty">${q ? 'No clients match that search.' : 'Clients show up here when you log a job with their name, or tap Add.'}</div>`; return; }
-  $('#clientList').innerHTML = `<div class="list" style="margin-top:8px">${list.map(([c, st]) => {
+  $('#clientList').innerHTML = (dueN && !q ? `<p class="muted small" style="margin:10px 4px 0">${dueN} repeat ${dueN === 1 ? 'client is' : 'clients are'} due. They're at the top.</p>` : '') + `<div class="list" style="margin-top:8px">${list.map(([c, st]) => {
     const bits = [st.js.length + (st.js.length === 1 ? ' job' : ' jobs'), st.last ? 'last ' + shortDate(st.last) : 'no jobs yet', c.vehicles[0] ? c.vehicles[0].desc : ''].filter(Boolean);
-    const badge = st.due ? '<span class="badge due">Due</span>' : c.plan ? `<span class="badge">${c.plan === '14' ? '2 wk' : 'Monthly'}</span>` : '';
+    const badge = st.due ? '<span class="badge due">Due</span>' : st.booked && c.plan ? '<span class="badge">Booked</span>' : c.plan ? `<span class="badge">${PLAN_SHORT[c.plan] || 'Plan'}</span>` : '';
     return `<button class="job" data-client="${esc(c.id)}"><b>${esc(c.name)}${badge}</b><span class="amt">${money(st.spent)}</span><span class="sub">${esc(bits.join(' · '))}</span></button>`;
   }).join('')}</div>`;
 }
@@ -218,25 +259,38 @@ function renderClients() {
 function renderMoney() {
   document.querySelectorAll('#periodSeg button').forEach(b => b.classList.toggle('on', b.dataset.p === period));
   const rows = [];
-  if (period === 'week') {
-    for (let i = -7; i <= 0; i++) { const [a, b] = weekRange(i); const js = jobsBetween(a, b); rows.push({ label: a.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), v: sum(js, total), now: i === 0 }); }
-    $('#barsTitle').textContent = 'Last 8 weeks (week starting)';
-  } else {
-    for (let i = -5; i <= 0; i++) { const [a, b] = monthRange(i); const js = jobsBetween(a, b); rows.push({ label: a.toLocaleDateString('en-US', { month: 'short', year: '2-digit' }), v: sum(js, total), now: i === 0 }); }
-    $('#barsTitle').textContent = 'Last 6 months';
+  const ranges = period === 'week' ? [-7, weekRange, d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })] : [-5, monthRange, d => d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' })];
+  for (let i = ranges[0]; i <= 0; i++) {
+    const [a, b] = ranges[1](i);
+    rows.push({ label: ranges[2](a), v: sum(jobsBetween(a, b), total), x: sum(expBetween(a, b), e => e.amount || 0), now: i === 0 });
   }
+  const anyExp = rows.some(r => r.x);
+  const span = period === 'week' ? 'last 8 weeks (week starting)' : 'last 6 months';
+  $('#barsTitle').textContent = anyExp ? 'What you kept, ' + span : span[0].toUpperCase() + span.slice(1);
+  $('#barsKey').hidden = !anyExp;
   const max = Math.max(1, ...rows.map(r => r.v));
-  $('#bars').innerHTML = rows.map(r => `<div class="bar${r.now ? ' now' : ''}"><span>${esc(r.label)}</span><div class="track"><div class="fill" style="width:${r.v / max * 100}%"></div></div><span class="v">${money(r.v)}</span></div>`).join('');
+  $('#bars').innerHTML = rows.map(r => {
+    const kept = r2(r.v - r.x), spentW = r.v ? Math.min(r.x, r.v) / max * 100 : 0, keptW = Math.max(0, kept) / max * 100;
+    return `<div class="bar${r.now ? ' now' : ''}"><span>${esc(r.label)}</span><div class="track"><div class="fill" style="width:${keptW}%"></div>${spentW ? `<div class="spent" style="width:${spentW}%"></div>` : ''}</div><span class="v${kept < 0 ? ' neg' : ''}">${moneyS(anyExp ? kept : r.v)}</span></div>`;
+  }).join('');
 
   const [a, b] = period === 'week' ? weekRange() : monthRange();
-  const js = jobsBetween(a, b);
-  const earned = sum(js, total), tips = sum(js, j => j.tip || 0);
-  const by = (f) => { const m = {}; js.forEach(j => { const k = f(j) || 'Not set'; m[k] = r2((m[k] || 0) + total(j)); }); return Object.entries(m).sort((x, y) => y[1] - x[1]); };
+  const js = jobsBetween(a, b), xs = expBetween(a, b);
+  const earned = sum(js, total), tips = sum(js, j => j.tip || 0), spent = sum(xs, x => x.amount || 0), kept = r2(earned - spent);
+  const by = (arr, f, v) => { const m = {}; arr.forEach(j => { const k = f(j) || 'Not set'; m[k] = r2((m[k] || 0) + v(j)); }); return Object.entries(m).sort((x, y) => y[1] - x[1]); };
   const list = arr => arr.length ? `<div class="rows">${arr.map(([k, v]) => `<div><span>${esc(k)}</span><span>${money(v)}</span></div>`).join('')}</div>` : '<p class="muted">Nothing logged yet.</p>';
   $('#breakdown').innerHTML = `<h3>${period === 'week' ? 'This week' : 'This month'}</h3>
-    <div class="kv"><div><small>Earned</small><b>${money(earned)}</b></div><div><small>Jobs</small><b>${js.length}</b></div>
+    <div class="kv"><div><small>Earned</small><b>${money(earned)}</b></div><div><small>Expenses</small><b>${money(spent)}</b></div>
+    <div class="keep"><small>You kept</small><b class="${kept < 0 ? 'neg' : ''}">${moneyS(kept)}</b></div><div><small>Jobs</small><b>${js.length}</b></div>
     <div><small>Per job</small><b>${money(js.length ? earned / js.length : 0)}</b></div><div><small>Tips</small><b>${money(tips)}</b></div></div>
-    <h3 class="sp">By service</h3>${list(by(jobService))}<h3 class="sp">By how they paid</h3>${list(by(j => j.method))}`;
+    <h3 class="sp">By service</h3>${list(by(js, jobService, total))}<h3 class="sp">By how they paid</h3>${list(by(js, j => j.method, total))}`;
+
+  const xsAll = [...xs].sort((p, q) => q.date.localeCompare(p.date) || (q.createdAt || '').localeCompare(p.createdAt || ''));
+  $('#expBlock').innerHTML = `<div class="save-top"><h3 style="margin:0">Expenses ${period === 'week' ? 'this week' : 'this month'}</h3><strong>${money(spent)}</strong></div>
+    <p class="muted small" style="margin:4px 0 0">Supplies, gas and gear. They come out of what you earned, so you see what you actually kept.</p>
+    ${xs.length ? list(by(xs, x => x.category, x => x.amount || 0)) : ''}
+    <div class="btnrow"><button data-act="newExpense">Add an expense</button></div>
+    ${xsAll.length ? `<div class="list" style="margin-top:12px">${xsAll.slice(0, 15).map(expRow).join('')}</div>` : `<div class="empty" style="margin-top:12px">No expenses ${period === 'week' ? 'this week' : 'this month'}. Add gas and supplies as you buy them.</div>`}`;
 
   const key = ymd(new Date()).slice(0, 7);
   const entries = [
@@ -253,6 +307,9 @@ function renderMoney() {
     ${entries.length ? `<h3 class="sp">Recent entries</h3><div class="list">${entries.slice(0, 12).map(e => `<button class="job" ${e.job ? `data-job="${esc(e.job)}"` : `data-save="${esc(e.save)}"`}><b>${esc(e.label)}</b><span class="amt">${money(e.amount)}</span><span class="sub">${esc(shortDate(e.date))}</span></button>`).join('')}</div>` : ''}`;
 }
 
+function expRow(x) {
+  return `<button class="job" data-exp="${esc(x.id)}"><b>${esc(x.note || x.category || 'Expense')}</b><span class="amt">−${money(x.amount || 0)}</span><span class="sub">${esc([shortDate(x.date), x.category].filter(Boolean).join(' · '))}</span></button>`;
+}
 function renderMore() {
   $('#goalInput').value = S.settings.goal || '';
   $('#weekStart').value = String(S.settings.weekStart);
@@ -264,6 +321,7 @@ function renderMore() {
   $('#addonEditor').innerHTML = S.settings.addons.map(a => `<div class="prow add" data-addon="${esc(a.id)}"><input data-f="name" value="${esc(a.name)}" aria-label="Add-on name"><input data-f="price" type="number" inputmode="decimal" value="${esc(p(a.price))}" aria-label="${esc(a.name + ' price')}"><button class="x" data-act="delAddon" aria-label="Remove ${esc(a.name)}">✕</button></div>`).join('');
   $('#backupInfo').textContent = S.settings.lastBackup ? 'Last backup saved ' + new Date(S.settings.lastBackup).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '.' : 'No backup saved yet. Save one now and then once a week, into Files or iCloud Drive.';
   $('#ver').textContent = VERSION;
+  $('#remindDays').value = S.settings.remindDays ?? 3;
   document.querySelectorAll('[data-biz]').forEach(i => { i.value = S.settings.biz[i.dataset.biz] ?? ''; });
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -275,7 +333,7 @@ function renderMore() {
 }
 async function storageInfo() {
   const n = (k, a, b) => k + ' ' + (k === 1 ? a : b);
-  let t = `${n(S.jobs.length, 'job', 'jobs')}, ${n(S.bookings.length, 'booking', 'bookings')}, ${n(S.clients.length, 'client', 'clients')}, ${n(S.docs.length, 'invoice or quote', 'invoices and quotes')} and ${n(S.savings.length, 'savings entry', 'savings entries')}, saved on this phone only.`;
+  let t = `${n(S.jobs.length, 'job', 'jobs')}, ${n(S.bookings.length, 'booking', 'bookings')}, ${n(S.clients.length, 'client', 'clients')}, ${n(S.docs.length, 'invoice or quote', 'invoices and quotes')}, ${n(S.expenses.length, 'expense', 'expenses')} and ${n(S.savings.length, 'savings entry', 'savings entries')}, saved on this phone only.`;
   try { if (navigator.storage && navigator.storage.persisted && await navigator.storage.persisted()) t += ' The phone has marked this storage as kept.'; } catch (e) {}
   $('#storageInfo').textContent = t;
 }
@@ -283,6 +341,7 @@ async function storageInfo() {
 function render() {
   document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== 'v-' + view);
   document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.v === view));
+  const dn = dueClients().length, dot = $('#clientDot'); dot.hidden = !dn; dot.textContent = dn;
   $('#viewName').textContent = { home: 'Home base', jobs: 'Jobs', clients: 'Clients', docs: 'Invoices and quotes', money: 'Money', more: 'More' }[view];
   ({ home: renderHome, jobs: renderJobs, clients: renderClients, docs: renderDocs, money: renderMoney, more: renderMore })[view]();
 }
@@ -352,11 +411,13 @@ function saveJob(e) {
   };
   const c = ensureClient(j.client, j.vehicle, j.size);
   if (c) { j.clientId = c.id; j.client = c.name; }
+  let planNote = '';
+  if (c && !c.plan && svc) { const p = planFromService(svc.name); if (p) { c.plan = p; c.updatedAt = now(); planNote = '. ' + firstName(c.name) + ' is now on ' + PLANS[p].toLowerCase(); } }
   if (old) S.jobs[S.jobs.findIndex(x => x.id === old.id)] = j; else S.jobs.push(j);
   const pb = !old && pendingBooking && bookingById(pendingBooking.id);
   if (pb) { Object.assign(pb, { status: 'done', jobId: j.id, updatedAt: now() }); pendingBooking = null; }
   persist(); closeSheet(); render();
-  toast(old ? 'Job updated' : (pb ? 'Booking done. Job saved: ' : 'Job saved: ') + money(total(j)));
+  toast((old ? 'Job updated' : (pb ? 'Booking done. Job saved: ' : 'Job saved: ') + money(total(j))) + planNote);
   askPersist();
 }
 function deleteJob() {
@@ -387,6 +448,33 @@ function deleteSaving() {
   toast('Entry deleted', 'Undo', () => { S.savings.push(s); persist(); render(); });
 }
 
+/* ---------- expense sheet ---------- */
+let editingExp = null, expCat = 'Supplies';
+function expChips() { $('#expCats').innerHTML = EXP_CATS.map(c => `<button type="button" class="chip${expCat === c ? ' on' : ''}" data-ecat="${esc(c)}">${esc(c)}</button>`).join(''); }
+function openExpense(x) {
+  editingExp = x || null;
+  const f = $('#expForm').elements;
+  f.date.value = x ? x.date : today(); f.amount.value = x ? x.amount : ''; f.note.value = x ? x.note || '' : '';
+  expCat = x ? x.category || 'Other' : 'Supplies'; expChips();
+  $('#expTitle').textContent = x ? 'Edit expense' : 'Add an expense';
+  $('#delExp').hidden = !x;
+  openSheet('#expSheet');
+}
+function saveExpense(e) {
+  e.preventDefault();
+  const f = $('#expForm').elements, amt = num(f.amount.value);
+  if (!amt) { f.amount.focus(); return; }
+  const old = editingExp;
+  const x = { id: old ? old.id : uid(), createdAt: old ? old.createdAt : now(), updatedAt: now(), date: f.date.value || today(), amount: amt, category: expCat, note: f.note.value.trim() };
+  if (old) S.expenses[S.expenses.findIndex(y => y.id === x.id)] = x; else S.expenses.push(x);
+  persist(); closeSheet(); render(); toast(old ? 'Expense updated' : 'Expense added: ' + money(amt) + ' for ' + expCat.toLowerCase());
+}
+function deleteExpense() {
+  const x = editingExp; if (!x) return;
+  S.expenses = S.expenses.filter(y => y.id !== x.id); persist(); closeSheet(); render();
+  toast('Expense deleted', 'Undo', () => { S.expenses.push(x); persist(); render(); });
+}
+
 /* ---------- client sheet ---------- */
 let cars = [];
 const telHref = p => 'tel:' + String(p).replace(/[^\d+]/g, '');
@@ -405,9 +493,9 @@ function openClient(c) {
   $('#delClient').hidden = !c;
   if (c) {
     const st = clientStats(c);
-    const acts = [c.phone && `<a href="${esc(telHref(c.phone))}">Call</a>`, c.phone && `<a href="${esc(smsHref(c.phone))}">Text</a>`, c.email && `<a href="mailto:${esc(c.email)}">Email</a>`, `<button type="button" class="alt" data-act="jobForClient">Log a job</button>`, `<button type="button" class="alt" data-act="bookForClient">Book</button>`, `<button type="button" class="alt" data-act="quoteForClient">Quote</button>`].filter(Boolean).join('');
+    const acts = [st.due && c.phone && `<a class="alt" href="${esc(smsTo(c.phone, reminderText(c, st)))}" data-act="remindSent" data-cid="${esc(c.id)}">Text reminder</a>`, c.phone && `<a href="${esc(telHref(c.phone))}">Call</a>`, c.phone && `<a href="${esc(smsHref(c.phone))}">Text</a>`, c.email && `<a href="mailto:${esc(c.email)}">Email</a>`, `<button type="button" class="alt" data-act="jobForClient">Log a job</button>`, `<button type="button" class="alt" data-act="bookForClient">Book</button>`, `<button type="button" class="alt" data-act="quoteForClient">Quote</button>`].filter(Boolean).join('');
     $('#clientTop').innerHTML = `<div class="stats4"><div><small>Spent</small><b>${money(st.spent)}</b></div><div><small>Jobs</small><b>${st.js.length}</b></div><div><small>Last visit</small><b>${st.last ? esc(parse(st.last).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })) : 'None'}</b></div><div><small>Per job</small><b>${money(st.js.length ? st.spent / st.js.length : 0)}</b></div></div>
-      ${st.next ? `<p class="${st.due ? '' : 'muted'}" style="margin:10px 0 0"><span class="badge${st.due ? ' due' : ''}" style="margin:0 6px 0 0">${st.due ? 'Due' : 'Plan'}</span>${esc(dueText(st))}</p>` : ''}
+      ${st.next || st.booked ? `<p class="${st.due ? '' : 'muted'}" style="margin:10px 0 0"><span class="badge${st.due ? ' due' : ''}" style="margin:0 6px 0 0">${st.due ? 'Due' : st.booked ? 'Booked' : 'Plan'}</span>${esc(dueText(st))}${st.due ? ` · <button type="button" class="link small" style="min-height:0;font-size:14px" data-act="skipDue" data-cid="${esc(c.id)}">Skip this time</button>` : ''}</p>` : ''}
       <div class="actions">${acts}</div>`;
     $('#clientJobs').innerHTML = st.js.length ? `<h3 class="sp">Jobs</h3><div class="list">${st.js.map(jobRow).join('')}</div>` : '';
   } else { $('#clientTop').innerHTML = ''; $('#clientJobs').innerHTML = ''; }
@@ -440,7 +528,8 @@ function openSheet(sel) { if (openEl) openEl.hidden = true; openEl = $(sel); ope
 function closeSheet() { if (openEl) openEl.hidden = true; openEl = null; document.body.classList.remove('sheet-open'); document.body.style.overflow = ''; }
 
 /* ---------- invoices and quotes ---------- */
-const BIZ_DEFAULT = { name: 'Spring Cleaning', phone: '', email: '', site: '', pay: '', footer: 'Thank you for your business.', quoteDays: 14, desk: '' };
+const BIZ_DEFAULT = { name: 'Spring Cleaning', phone: '', email: '', site: '', pay: '', footer: 'Thank you for your business.', quoteDays: 14, desk: '',
+  remindText: 'Hi {first}, it\'s {business}. Your next detail is due around {date}. Want me to put you on the schedule?' };
 const DOC_LABEL = { invoice: 'Invoice', quote: 'Quote' };
 const STATUS_LABEL = { draft: 'Draft', sent: 'Sent', accepted: 'Accepted', declined: 'Declined', invoiced: 'Invoiced', paid: 'Paid' };
 let docKind = 'invoice', editingDoc = null, payingDoc = null;
@@ -528,7 +617,7 @@ function refreshDocCars() {
 function docActions(d) {
   if (!d) return `<p class="muted small center" style="margin-top:10px">After you save, you can preview it and share it from your phone.</p>`;
   const b = (act, label, cls) => `<button type="button" class="${cls || 'ghost'}" data-act="${act}">${label}</button>`;
-  const a = [b('previewDoc', 'Preview and share', 'peach')];
+  const a = [b('previewDoc', 'Preview and send', 'peach')];
   if (d.kind === 'quote') {
     if (d.status === 'draft') a.push(b('markSent', 'Mark as sent'));
     if (d.status === 'draft' || d.status === 'sent') a.push(b('acceptQuote', 'Client said yes'), b('declineQuote', 'Client said no'));
@@ -722,9 +811,16 @@ function docText(d) {
   if (b.footer || contact) out.push('', [b.footer, contact].filter(Boolean).join('\n'));
   return out.join('\n');
 }
+function docLabel(d) { return d.kind === 'quote' ? 'Quote' : d.status === 'paid' ? 'Receipt' : 'Invoice'; }
 function previewDoc() {
   const d = editingDoc && !$('#docSheet').hidden ? commitDoc() : editingDoc; if (!d) return;
   $('#paper').innerHTML = paperHtml(d);
+  const c = clientById(d.clientId) || {}, text = docText(d), subject = `${docLabel(d)} ${d.number} from ${S.settings.biz.name || 'Spring Cleaning'}`;
+  const st = $('#sendText'), sm = $('#sendMail');
+  st.href = smsTo(c.phone || '', text); sm.href = mailTo(c.email || '', subject, text);
+  const to = c.phone && c.email ? firstName(d.client) : c.phone || c.email || '';
+  $('#sendTo').textContent = to ? `Opens Messages or Mail with it filled in, addressed to ${to}. Nothing goes out until you press Send there.`
+    : 'Opens Messages or Mail with it filled in. Add who it goes to, then press Send. Save a phone or email on the client and it fills in next time.';
   openSheet('#previewSheet'); render();
 }
 async function shareDoc() {
@@ -820,7 +916,7 @@ function openBooking(b, opts = {}) {
   $('#bookTitle').textContent = b ? (b.client || 'Booking') : 'New booking';
   $('#delBook').hidden = !b;
   if (b) {
-    const links = [b.phone && `<a href="${esc(telHref(b.phone))}">Call</a>`, b.phone && `<a href="${esc(smsHref(b.phone))}">Text</a>`, b.address && `<a href="${esc('https://maps.apple.com/?q=' + encodeURIComponent(b.address))}" target="_blank" rel="noopener">Map</a>`].filter(Boolean).join('');
+    const links = [b.phone && b.status === 'booked' && `<a class="alt" href="${esc(smsTo(b.phone, confirmText(b)))}">Confirm by text</a>`, b.phone && `<a href="${esc(telHref(b.phone))}">Call</a>`, b.phone && `<a href="${esc(smsHref(b.phone))}">Text</a>`, b.address && `<a href="${esc('https://maps.apple.com/?q=' + encodeURIComponent(b.address))}" target="_blank" rel="noopener">Map</a>`].filter(Boolean).join('');
     $('#bookTop').innerHTML = `<p class="muted" style="margin:8px 0 0">${esc(dayLabel(b.date))}${b.time ? ' at ' + esc(time12(b.time)) : ''}${b.status === 'cancelled' ? ' · Cancelled' : b.status === 'done' ? ' · Done' : ''}${b.serviceName && !S.settings.services.some(s => s.id === b.serviceId) ? ' · Booked as "' + esc(b.serviceName) + '"' : ''}</p>${links ? `<div class="actions">${links}</div>` : ''}`;
     const acts = [];
     if (b.status === 'booked') acts.push(`<button type="button" class="peach" data-act="bookingDone">Done: log the job</button>`, `<button type="button" class="ghost" data-act="bookingQuote">Make a quote</button>`, `<button type="button" class="ghost" data-act="cancelBooking">Client cancelled</button>`);
@@ -830,6 +926,11 @@ function openBooking(b, opts = {}) {
   } else { $('#bookTop').innerHTML = ''; $('#bookActions').innerHTML = ''; }
   refreshBookSheet();
   openSheet('#bookSheet');
+}
+function confirmText(b) {
+  const svc = b.serviceName || svcName(b.serviceId), biz = S.settings.biz.name || 'Spring Cleaning';
+  const when = parse(b.date).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) + (b.time ? ' at ' + time12(b.time) : '');
+  return `Hi ${firstName(b.client)}, you're booked with ${biz} on ${when}${svc && svc !== 'Other' ? ' for a ' + svc : ''}.${b.address ? ' I\'ll come to ' + b.address + '.' : ''} Reply here if anything changes. See you then!`;
 }
 function readBooking() {
   const f = BF(), old = editingBooking, svc = S.settings.services.find(s => s.id === f.service.value);
@@ -1076,6 +1177,12 @@ function exportClientsCsv() {
   const rows = [...S.clients].sort((a, b) => a.name.localeCompare(b.name)).map(c => { const st = clientStats(c); return [c.name, c.phone, c.email, c.area, c.plan === '14' ? 'Every 2 weeks' : c.plan === '30' ? 'Monthly' : '', c.vehicles.map(v => v.desc).join('; '), st.js.length, st.spent, st.last || '', c.notes]; });
   giveFile('home-base-clients-' + stamp() + '.csv', [head, ...rows].map(r => r.map(q).join(',')).join('\n'), 'text/csv');
 }
+function exportExpCsv() {
+  const head = ['Date', 'Type', 'What for', 'Amount'];
+  const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const rows = [...S.expenses].sort((a, b) => a.date.localeCompare(b.date)).map(x => [x.date, x.category, x.note, x.amount]);
+  giveFile('home-base-expenses-' + stamp() + '.csv', [head, ...rows].map(r => r.map(q).join(',')).join('\n'), 'text/csv');
+}
 function mergeList(cur, inc) {
   const m = new Map(cur.map(x => [x.id, x]));
   let added = 0;
@@ -1092,7 +1199,7 @@ async function importFile(file) {
   try { data = JSON.parse(await read(file)); } catch (e) { toast('That file isn\'t a Home Base backup.'); return; }
   if (!data || !Array.isArray(data.jobs) || !data.settings) { toast('That file isn\'t a Home Base backup.'); return; }
   const clean = x => x && typeof x.id === 'string' && typeof x.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date);
-  const empty = !S.jobs.length && !S.savings.length && !S.clients.length && !(S.docs || []).length && !(S.bookings || []).length;
+  const empty = !S.jobs.length && !S.savings.length && !S.clients.length && !(S.docs || []).length && !(S.bookings || []).length && !(S.expenses || []).length;
   const cleanClient = x => x && typeof x.id === 'string' && typeof x.name === 'string';
   const [clients, ac] = mergeList(S.clients, (data.clients || []).filter(cleanClient));
   S.clients = clients.map(c => ({ ...c, vehicles: Array.isArray(c.vehicles) ? c.vehicles : [] }));
@@ -1102,9 +1209,10 @@ async function importFile(file) {
   const [docs, ad] = mergeList(S.docs || [], (data.docs || []).filter(cleanDoc));
   const cleanBooking = x => clean(x) && typeof x.status === 'string';
   const [bookings, ab] = mergeList(S.bookings || [], (data.bookings || []).filter(cleanBooking));
-  S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; migrate(S); fixNumbers();
-  if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
-  persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'} and ${as} savings ${as === 1 ? 'entry' : 'entries'}.`);
+  const [expenses, ax] = mergeList(S.expenses || [], (data.expenses || []).filter(x => clean(x) && typeof x.amount === 'number'));
+  S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; S.expenses = expenses; migrate(S); fixNumbers();
+  if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, remindDays: Number.isFinite(Number(st.remindDays)) && st.remindDays !== null ? Number(st.remindDays) : S.settings.remindDays, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
+  persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'}, ${ax} ${ax === 1 ? 'expense' : 'expenses'} and ${as} savings ${as === 1 ? 'entry' : 'entries'}.`);
 }
 
 /* ---------- price list editing ---------- */
@@ -1123,12 +1231,14 @@ function onPriceInput(e) {
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-act],[data-job],[data-save],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar]');
+  const t = e.target.closest('[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar]');
   if (!t) return;
   if (t.dataset.job) { openJob(S.jobs.find(j => j.id === t.dataset.job)); return; }
   if (t.dataset.client) { openClient(clientById(t.dataset.client)); return; }
   if (t.dataset.car) { const c = clientByName(F().client.value), v = c && c.vehicles.find(x => x.id === t.dataset.car); if (v) { F().vehicle.value = v.desc; if (v.size) form.size = v.size; refreshSheet(); } return; }
   if (t.dataset.save) { openSaving(S.savings.find(s => s.id === t.dataset.save)); return; }
+  if (t.dataset.exp) { openExpense(S.expenses.find(x => x.id === t.dataset.exp)); return; }
+  if (t.dataset.ecat) { expCat = t.dataset.ecat; expChips(); return; }
   if (t.dataset.size) { form.size = t.dataset.size; refreshSheet(); return; }
   if (t.dataset.addonChip) { const id = t.dataset.addonChip; form.addons = form.addons.includes(id) ? form.addons.filter(x => x !== id) : [...form.addons, id]; refreshSheet(); return; }
   if (t.dataset.method) { form.method = form.method === t.dataset.method ? '' : t.dataset.method; refreshSheet(); return; }
@@ -1150,6 +1260,13 @@ document.addEventListener('click', async e => {
   else if (act === 'useSuggest') { const sg = suggested(); if (sg) { F().amount.value = sg.total; form.amountTouched = false; refreshSheet(); } }
   else if (act === 'save20' || act === 'save30') { const f = F(); const base = num(f.amount.value) + num(f.tip.value); f.saved.value = base ? r2(base * (act === 'save20' ? .2 : .3)) : ''; }
   else if (act === 'newSaving') openSaving();
+  else if (act === 'newExpense') openExpense();
+  else if (act === 'deleteExpense') { if (await confirmBox('Delete this expense?', 'Delete')) deleteExpense(); }
+  else if (act === 'remindSent') { const c = clientById(t.dataset.cid); if (c) setTimeout(() => toast('If you sent the reminder, book them when they answer.', 'Book now', () => { closeSheet(); openBooking(null, { client: c }); }), 800); }
+  else if (act === 'bookDue') { const c = clientById(t.dataset.cid); if (c) { closeSheet(); const st = clientStats(c); openBooking(null, { client: c }); if (st.next && st.next > today()) BF().date.value = st.next; } }
+  else if (act === 'skipDue') { const c = clientById(t.dataset.cid); if (c) { const st = clientStats(c), before = c.skipUntil; c.skipUntil = st.next; c.updatedAt = now(); persist(); if (!$('#clientSheet').hidden) openClient(c); render(); toast(`Skipped ${firstName(c.name)}'s visit due ${shortDate(st.next)}`, 'Undo', () => { c.skipUntil = before; c.updatedAt = now(); persist(); if (!$('#clientSheet').hidden) openClient(c); render(); }); } }
+  else if (act === 'sentVia') { const d = editingDoc; if (d && d.status === 'draft') setTimeout(() => toast('If you sent it, mark it as sent.', 'Mark sent', () => { Object.assign(d, { status: 'sent', updatedAt: now() }); persist(); render(); }), 800); }
+  else if (act === 'exportExpCsv') exportExpCsv();
   else if (act === 'newClient') openClient();
   else if (act === 'jobForClient') { const c = editingClient; closeSheet(); openJob(null, c); }
   else if (act === 'addCar') { cars.push({ id: uid(), desc: '', size: '' }); carRows(); const ins = $('#carRows').querySelectorAll('input'); ins[ins.length - 1].focus(); }
@@ -1210,6 +1327,8 @@ document.addEventListener('click', async e => {
 });
 $('#jobForm').addEventListener('submit', saveJob);
 $('#saveForm').addEventListener('submit', saveSaving);
+$('#expForm').addEventListener('submit', saveExpense);
+$('#remindDays').addEventListener('input', e => { const v = parseInt(e.target.value, 10); S.settings.remindDays = Number.isFinite(v) && v >= 0 ? Math.min(v, 30) : 3; persist(); });
 $('#clientForm').addEventListener('submit', saveClient);
 $('#docForm').addEventListener('submit', saveDoc);
 $('#bookForm').addEventListener('submit', saveBooking);
@@ -1253,7 +1372,7 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
 (async () => {
   const saved = await load();
   S = migrate(saved && saved.settings ? saved : freshState());
-  if (!saved || saved.v !== 4) persist();
+  if (!saved || saved.v !== 5) persist();
   const top = $('.top'), setTop = () => document.documentElement.style.setProperty('--toph', top.offsetHeight + 'px');
   setTop(); if ('ResizeObserver' in window) new ResizeObserver(setTop).observe(top);
   net(); route();

@@ -220,3 +220,29 @@ button.wide,.sheet button.wide{width:100%;margin-top:10px}
 .prow-b.dupe{opacity:.65}
 .flag{display:inline-block;font-size:12px;font-weight:700;color:var(--bad);margin-left:4px}
 #bookTop:empty{display:none}
+
+/* 1.4: expenses, reminders, sending */
+.heroalt{width:100%;min-height:46px;margin-top:10px;border-radius:14px;border:1px solid rgba(247,241,230,.35);background:transparent;color:#f7f1e6;font-weight:600;font-size:15px}
+.kv .keep{background:color-mix(in srgb,var(--peach) 22%,transparent)}
+.neg{color:var(--bad)}
+.bar .track{display:flex}
+.bar .fill{flex:none}
+.bar .spent{flex:none;height:100%;background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--bad) 45%,transparent) 0 4px,color-mix(in srgb,var(--bad) 20%,transparent) 4px 8px);border-radius:0 7px 7px 0}
+.bar .fill+.spent{margin-left:2px}
+.bar .v.neg{color:var(--bad)}
+.barkey{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:12px 0 0}
+.barkey i{display:inline-block;width:14px;height:10px;border-radius:3px;background:var(--green2)}
+.barkey i.k2{margin-left:10px;background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--bad) 45%,transparent) 0 3px,color-mix(in srgb,var(--bad) 20%,transparent) 3px 6px)}
+.duerow{display:grid;gap:6px}
+.duerow+.duerow{border-top:1px solid var(--line);padding-top:10px}
+.mini{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.mini a,.card .mini button{flex:1 1 auto;display:flex;align-items:center;justify-content:center;min-height:40px;border-radius:10px;padding:0 12px;font-size:14px;font-weight:700;text-decoration:none;border:0}
+.mini a{background:var(--peach);color:#2e1405}
+.card .mini button{background:var(--green2);color:#fff}
+.card .mini button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.tabs a{position:relative}
+.tabdot{position:absolute;top:2px;left:calc(50% + 6px);min-width:18px;height:18px;border-radius:99px;background:var(--peach);color:#2e1405;font-size:11px;font-style:normal;font-weight:800;line-height:18px;text-align:center;padding:0 5px}
+.sendrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+.sendrow a{display:flex;align-items:center;justify-content:center;min-height:52px;border-radius:14px;background:var(--green2);color:#fff;font-weight:700;font-size:17px;text-decoration:none}
+.sendrow a+a{background:var(--peach);color:#2e1405}
+#sendTo{margin:8px 2px 0}
