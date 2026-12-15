@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spring Cleaning home base</title>
+<meta name="claude:search" content="A phone app for a mobile car detailing business that works offline. You log each finished job with the client, vehicle size, service, add-ons, what it paid and how it was paid, keep a client list with cars, contact buttons and maintenance due dates, and see weekly and monthly earnings and progress toward a monthly savings goal. Dark green and cream with a peach accent, with tabs along the bottom like a native app. A job log, client list, earnings tracker and savings tracker in one.">
+<meta name="theme-color" content="#1d3b2a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Home Base">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5c.6 4.9 2.6 6.9 7.5 7.5-4.9.6-6.9 2.6-7.5 7.5-.6-4.9-2.6-6.9-7.5-7.5 4.9-.6 6.9-2.6 7.5-7.5Z"/><path d="M19 14c.3 2.3 1.2 3.2 3.5 3.5-2.3.3-3.2 1.2-3.5 3.5-.3-2.3-1.2-3.2-3.5-3.5 2.3-.3 3.2-1.2 3.5-3.5Z"/></svg>
+    <div><b>Spring Cleaning</b><span id="viewName">Home base</span></div>
+  </div>
+  <span class="pill" id="netPill" hidden>Offline</span>
+</header>
+
+<div class="banner" id="previewBanner" hidden>Preview only. Jobs typed here may not be kept. Install the app from your own link to keep them.</div>
+
+<main>
+  <section class="view" id="v-home">
+    <div class="hero">
+      <div class="hero-row">
+        <div><small>This week</small><strong id="hWeek">$0</strong><span id="hWeekJobs">0 jobs</span></div>
+        <div><small>This month</small><strong id="hMonth">$0</strong><span id="hMonthJobs">0 jobs</span></div>
+      </div>
+      <button class="big" data-act="newJob">Log a finished job</button>
+    </div>
+    <div class="card" id="dueCard" hidden></div>
+    <div class="card" id="saveCard"></div>
+    <div class="card warn" id="backupNudge" hidden></div>
+    <h2>Recent jobs</h2>
+    <div id="recent" class="list"></div>
+  </section>
+
+  <section class="view" id="v-jobs" hidden>
+    <div class="searchbar"><input id="search" type="search" placeholder="Search client, car, service, notes" autocomplete="off"></div>
+    <div id="jobList"></div>
+  </section>
+
+  <section class="view" id="v-clients" hidden>
+    <div class="searchbar"><div class="inline"><input id="clientSearch" type="search" placeholder="Search name, phone, car, area" autocomplete="off"><button class="addbtn" data-act="newClient">Add</button></div></div>
+    <div id="clientList"></div>
+  </section>
+
+  <section class="view" id="v-money" hidden>
+    <div class="seg" role="tablist" id="periodSeg">
+      <button data-p="week" class="on">Weeks</button><button data-p="month">Months</button>
+    </div>
+    <div class="card"><h3 id="barsTitle">Last 8 weeks</h3><div id="bars" class="bars"></div></div>
+    <div class="card" id="breakdown"></div>
+    <div class="card" id="savingsBlock"></div>
+  </section>
+
+  <section class="view" id="v-more" hidden>
+    <div class="card" id="installCard"></div>
+    <div class="card">
+      <h3>Your tools</h3>
+      <ul class="tools">
+        <li><b>Jobs and earnings</b><span class="tag ok">Ready</span></li>
+        <li><b>Clients</b><span class="tag ok">Ready</span></li>
+        <li><b>Invoices and quotes</b><span class="tag">Next</span></li>
+        <li><b>Booking site sync</b><span class="tag">Later</span></li>
+      </ul>
+      <p class="muted">New tools show up as tabs in this same app, so there is only ever one app to open.</p>
+    </div>
+    <div class="card">
+      <h3>Savings goal</h3>
+      <label class="field"><span>Monthly goal ($)</span><input id="goalInput" type="number" inputmode="decimal" min="0" step="10"></label>
+      <label class="field"><span>Week starts on</span>
+        <select id="weekStart"><option value="1">Monday</option><option value="0">Sunday</option></select></label>
+    </div>
+    <div class="card">
+      <h3>Price list</h3>
+      <p class="muted">These fill in the price when you log a job. You can still type what they actually paid.</p>
+      <div id="priceEditor"></div>
+      <button class="ghost" data-act="addService">Add a service</button>
+      <h3 class="sp">Add-ons</h3>
+      <div id="addonEditor"></div>
+      <button class="ghost" data-act="addAddon">Add an add-on</button>
+    </div>
+    <div class="card">
+      <h3>Backup</h3>
+      <p class="muted" id="backupInfo"></p>
+      <div class="btnrow">
+        <button data-act="exportJson">Save a backup file</button>
+        <button class="ghost" data-act="exportCsv">Jobs spreadsheet</button>
+        <button class="ghost" data-act="exportClientsCsv">Clients spreadsheet</button>
+      </div>
+      <label class="filebtn">Restore from a backup file<input type="file" id="importFile" accept=".json,application/json"></label>
+      <p class="muted small">Restoring adds jobs and clients from the file to what is already here. Nothing gets doubled up.</p>
+    </div>
+    <div class="card">
+      <h3>Storage</h3>
+      <p class="muted" id="storageInfo"></p>
+      <button class="danger" data-act="eraseAll">Erase everything on this phone</button>
+    </div>
+    <p class="muted small center">Home base <span id="ver"></span>. Works with no signal. Nothing leaves your phone unless you save a backup.</p>
+  </section>
+</main>
+
+<button class="fab" data-act="newJob" aria-label="Log a job"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+<nav class="tabs">
+  <a href="#home" data-v="home"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+  <a href="#jobs" data-v="jobs"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>Jobs</a>
+  <a href="#clients" data-v="clients"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.6c2 .6 3.2 2.4 3.5 5.4"/></svg>Clients</a>
+  <a href="#money" data-v="money"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Money</a>
+  <a href="#more" data-v="more"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>More</a>
+</nav>
+
+<div class="sheet" id="jobSheet" hidden>
+  <form id="jobForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b id="sheetTitle">Log a job</b>
+      <button type="submit" class="link strong">Save</button>
+    </div>
+    <div class="grid2">
+      <label class="field"><span>Date</span><input name="date" type="date" required></label>
+      <label class="field"><span>Client</span><input name="client" list="clientList" autocomplete="off" placeholder="Name"></label>
+    </div>
+    <datalist id="clientList"></datalist>
+    <div class="chips carchips" id="carChips"></div>
+    <label class="field"><span>Vehicle</span><input name="vehicle" autocomplete="off" placeholder="e.g. 2019 Tahoe, white"></label>
+    <div class="field"><span>Size</span><div class="seg" id="sizeSeg"></div></div>
+    <label class="field"><span>Service</span><select name="service" id="serviceSel"></select></label>
+    <div class="field"><span>Add-ons</span><div class="chips" id="addonChips"></div></div>
+    <div class="suggest" id="suggest"></div>
+    <div class="grid2">
+      <label class="field"><span>Amount paid ($)</span><input name="amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+      <label class="field"><span>Tip ($)</span><input name="tip" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+    </div>
+    <div class="field"><span>Paid by</span><div class="chips" id="methodChips"></div></div>
+    <label class="field"><span>Put toward savings ($)</span>
+      <div class="inline"><input name="saved" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"><button type="button" class="ghost sm" data-act="save20">20%</button><button type="button" class="ghost sm" data-act="save30">30%</button></div></label>
+    <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Pet hair in back, wants monthly, gate code is on their text"></textarea></label>
+    <button type="submit" class="savebig">Save job</button>
+    <button type="button" class="danger" id="delJob" data-act="deleteJob" hidden>Delete this job</button>
+  </form>
+</div>
+
+<div class="sheet" id="saveSheet" hidden>
+  <form id="saveForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b>Money set aside</b>
+      <button type="submit" class="link strong">Save</button>
+    </div>
+    <p class="muted">For savings that didn't come from one job, like part of a paycheck.</p>
+    <div class="grid2">
+      <label class="field"><span>Date</span><input name="date" type="date" required></label>
+      <label class="field"><span>Amount ($)</span><input name="amount" type="number" inputmode="decimal" min="0" step="0.01" required></label>
+    </div>
+    <label class="field"><span>Note</span><input name="note" autocomplete="off" placeholder="e.g. From kitchen paycheck"></label>
+    <button type="button" class="danger" id="delSave" data-act="deleteSaving" hidden>Delete this entry</button>
+  </form>
+</div>
+
+<div class="sheet" id="clientSheet" hidden>
+  <form id="clientForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b id="clientTitle">New client</b>
+      <button type="submit" class="link strong">Save</button>
+    </div>
+    <div id="clientTop"></div>
+    <label class="field"><span>Name</span><input name="name" autocomplete="off" required></label>
+    <div class="grid2">
+      <label class="field"><span>Phone</span><input name="phone" type="tel" inputmode="tel" autocomplete="off"></label>
+      <label class="field"><span>Email</span><input name="email" type="email" inputmode="email" autocomplete="off" autocapitalize="off"></label>
+    </div>
+    <label class="field"><span>Area or address</span><input name="area" autocomplete="off" placeholder="e.g. Peoria, near Lake Pleasant"></label>
+    <label class="field"><span>Maintenance plan</span>
+      <select name="plan"><option value="">None</option><option value="14">Every 2 weeks</option><option value="30">Every month</option></select></label>
+    <div class="field"><span>Cars</span><div id="carRows"></div><button type="button" class="ghost sm" data-act="addCar">Add a car</button></div>
+    <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Gate code, where to park, what they care about"></textarea></label>
+    <button type="submit" class="savebig">Save client</button>
+    <div id="clientJobs"></div>
+    <button type="button" class="danger" id="delClient" data-act="deleteClient" hidden>Delete this client</button>
+  </form>
+</div>
+
+<div class="confirm" id="confirm" hidden>
+  <div class="confirm-box"><p id="confirmText"></p><div class="btnrow"><button class="ghost" id="confirmNo">Keep it</button><button class="danger" id="confirmYes">Yes</button></div></div>
+</div>
+
+<div class="toast" id="toast" hidden><span id="toastText"></span><button id="toastBtn" hidden></button></div>
+
+<script src="app.js"></script>
+</body>
+</html>

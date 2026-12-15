@@ -1,0 +1,9 @@
+# Netlify settings for Home Base. The site is the files in this folder; there is no build step.
+[build]
+  publish = "."
+
+# Always check for a new offline cache script so phones pick up updates.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
