@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -117,6 +117,7 @@ function ensureClient(name, vehicle, size) {
 /* Version 1.0 kept only a client name on each job. Build the client list from those names, keeping every job as it was. */
 function migrate(st) {
   st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= []; st.bookings ||= []; st.expenses ||= []; st.checks ||= []; st.supplies ||= [];
+  st.checks.forEach(c => { if (!c.counted || typeof c.counted !== 'object' || Array.isArray(c.counted)) { try { c.counted = greenNow(c); } catch (e) { c.counted = {}; } } });
   if (st.settings.remindDays == null) st.settings.remindDays = 3;
   st.settings.biz = { ...BIZ_DEFAULT, ...(st.settings.biz || {}) };
   st.settings.nextInvoice ||= 1001; st.settings.nextQuote ||= 1001;
@@ -1359,7 +1360,8 @@ async function importFile(file) {
   const cleanCheck = x => x && typeof x.id === 'string' && x.parts && typeof x.parts === 'object' && !Array.isArray(x.parts);
   const [checks, ak] = mergeList(S.checks || [], (data.checks || []).filter(cleanCheck).map(x => ({ ...x, pkg: HBCar.PKG[x.pkg] ? x.pkg : 'full',
     parts: Object.fromEntries(Object.entries(x.parts).filter(([k, v]) => HBCar.LABEL[k] && (v === 'gold' || v === 'green'))),
-    dirt: Object.fromEntries(Object.entries(x.dirt && typeof x.dirt === 'object' && !Array.isArray(x.dirt) ? x.dirt : {}).filter(([k, v]) => HBCar.LABEL[k] && DIRT_KEYS.includes(v))) })));
+    dirt: Object.fromEntries(Object.entries(x.dirt && typeof x.dirt === 'object' && !Array.isArray(x.dirt) ? x.dirt : {}).filter(([k, v]) => HBCar.LABEL[k] && DIRT_KEYS.includes(v))),
+    counted: x.counted && typeof x.counted === 'object' && !Array.isArray(x.counted) ? Object.fromEntries(Object.entries(x.counted).filter(([k, v]) => HBCar.LABEL[k] && DIRT_KEYS.includes(v))) : undefined })));
   const [supplies] = mergeList(S.supplies || [], (data.supplies || []).map(cleanSupply).filter(Boolean));
   checks.forEach(c => { c.used = Object.fromEntries(Object.entries(c.used && typeof c.used === 'object' && !Array.isArray(c.used) ? c.used : {}).filter(([k, v]) => typeof v === 'number' && Number.isFinite(v) && v > 0)); });
   S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; S.expenses = expenses; S.checks = checks; S.supplies = supplies; migrate(S); fixNumbers();
@@ -1454,17 +1456,28 @@ function usage(parts, dirt) {
   });
   return out;
 }
-/* Keep the shelf in step with the checklist: count what the done parts took, and move only the difference since last time. */
+/* Keep the shelf in step with the checklist. Each change counts only the parts that changed since last time,
+   so product bought later is never charged to a car that was already done, and a part un-marked gives back
+   only what this checklist really took. */
+function greenNow(ch) {
+  const dirt = ch.dirt || {}, cur = {};
+  pkgParts(ch).forEach(p => { if (ch.parts[p] === 'green') cur[p] = DIRT_KEYS.includes(dirt[p]) ? dirt[p] : 'med'; });
+  return cur;
+}
+const partUse = (s, p, lvl) => usesOn(s, p, lvl) ? s.per * DIRT_X[lvl] : 0;
 function applyUsage(ch) {
-  const done = pkgParts(ch).filter(p => ch.parts[p] === 'green'), want = usage(done, ch.dirt), used = ch.used || {};
-  const next = { ...used };
-  S.supplies.forEach(s => {
-    if (!s.own) return;
-    const d = r1((want[s.id] || 0) - (used[s.id] || 0)); if (!d) return;
-    s.have = Math.max(0, r1(s.have - d)); s.updatedAt = now();
-    if (want[s.id]) next[s.id] = want[s.id]; else delete next[s.id];
+  const cur = greenNow(ch), was = ch.counted || {}, used = { ...(ch.used || {}) };
+  const changed = [...new Set([...Object.keys(was), ...Object.keys(cur)])].filter(p => was[p] !== cur[p]);
+  if (changed.length) S.supplies.forEach(s => {
+    if (!s.own || !(s.per > 0)) return;
+    const tot = set => r1(Object.entries(set).reduce((n, [p, l]) => n + partUse(s, p, l), 0));
+    const want = tot(cur), d = r1(want - tot(was)), had = used[s.id] || 0;
+    const move = !want ? -had : d > 0 ? r1(Math.min(d, Math.max(0, s.have))) : -r1(Math.min(-d, had));
+    if (!move) return;
+    s.have = Math.max(0, r1(s.have - move)); s.updatedAt = now();
+    const u = r1(had + move); if (u > 0) used[s.id] = u; else delete used[s.id];
   });
-  ch.used = next;
+  ch.used = used; ch.counted = cur;
 }
 /* catalog keys a set of parts needs at a dirt level that aren't on hand */
 function missingFor(parts, lvl) {
