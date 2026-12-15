@@ -1,13 +1,20 @@
 /* Home Base offline cache. Bump VERSION whenever any file changes so phones pick up the update.
    Your saved jobs and clients live in the phone's app storage, not in this cache, so updates never touch them. */
-const VERSION = 'hb-1.5.0';
-const FILES = ['./', './index.html', './app.css', './car.js', './app.js', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
+const VERSION = 'hb-1.5.1';
+/* The app can't run without CORE, so an update only installs if they all load. EXTRA files are nice to have. */
+const CORE = ['./', './index.html', './app.css', './car.js', './app.js'];
+const EXTRA = ['./manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 const KIND = { '.js': 'javascript', '.css': 'css', '.png': 'image', '.webmanifest': 'json' };
 /* Only accept real app files. If the site answers with a sign-in or error page, keep the old version. */
 async function fetchGood(path) {
-  const res = await fetch(new Request(path, { cache: 'reload' }));
-  if (!res.ok || res.redirected) throw new Error('bad response for ' + path);
+  let res = await fetch(new Request(path, { cache: 'reload' }));
+  if (!res.ok) throw new Error('bad response for ' + path);
+  /* Some hosts send /index.html on to / . That's fine as long as it stays on this site,
+     but Safari won't show a page the offline copy got through a redirect, so keep a plain copy. */
+  if (res.redirected) {
+    if (new URL(res.url).origin !== location.origin) throw new Error('left the site for ' + path);
+    res = new Response(await res.blob(), { status: 200, statusText: 'OK', headers: res.headers });
+  }
   const type = res.headers.get('content-type') || '';
   const ext = Object.keys(KIND).find(e => path.endsWith(e));
   if (ext && !type.includes(KIND[ext]) && !(ext === '.webmanifest' && type.includes('manifest'))) throw new Error('wrong file type for ' + path);
@@ -16,9 +23,10 @@ async function fetchGood(path) {
 }
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
-    const pairs = await Promise.all(FILES.map(async f => [f, await fetchGood(f)]));
+    const pairs = await Promise.all(CORE.map(async f => [f, await fetchGood(f)]));
+    const extra = await Promise.allSettled(EXTRA.map(async f => [f, await fetchGood(f)]));
     const c = await caches.open(VERSION);
-    await Promise.all(pairs.map(([f, r]) => c.put(f, r)));
+    await Promise.all([...pairs, ...extra.filter(x => x.status === 'fulfilled').map(x => x.value)].map(([f, r]) => c.put(f, r)));
     /* Take over right away, so a phone or browser stuck on an older version moves to this one. */
     await self.skipWaiting();
   })());
@@ -45,7 +53,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   if (req.mode === 'navigate') {
-    e.respondWith(caches.match('./index.html').then(r => r || fetch(req)));
+    e.respondWith(caches.match('./index.html').then(r => r || caches.match('./')).then(r => r || fetch(req)));
     return;
   }
   e.respondWith(caches.match(req, { ignoreSearch: true }).then(r => r || fetch(req)));

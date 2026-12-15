@@ -44,6 +44,8 @@ Other option: GitHub Pages (free) if you already use GitHub: make a repository, 
 
 Log jobs only in the installed app. On iPhone the home screen app keeps its own data, separate from the Safari tab.
 
+Install from the live site address, not a GitHub "deploy preview" link. A preview link is frozen at the version it was made for and never updates; since 1.5.1 it shows a banner with a link to the live app. Chrome on iPhone also has Share, then Add to Home Screen, and keeps its own copy separate from Safari's. To move to a new copy, use More, Save a backup file in the old one, then Restore from a backup file in the new one.
+
 ## Keeping data safe
 - Data lives in the phone's storage for this app (IndexedDB, with a copy in localStorage). The app asks the phone to keep it.
 - **More > Save a backup file** once a week and keep the file in Files or iCloud Drive. Deleting the app from the home screen deletes its data.

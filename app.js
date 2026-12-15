@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -1462,6 +1462,9 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
   setTop(); if ('ResizeObserver' in window) new ResizeObserver(setTop).observe(top);
   net(); route();
   if (inFrame) $('#previewBanner').hidden = false;
+  /* A copy opened from a GitHub preview link stays frozen at that version, so point to the live app. */
+  const pv = location.hostname.match(/^deploy-preview-\d+--(.+)$/);
+  if (pv && !inFrame) { const live = 'https://' + pv[1] + '/'; $('#copyBanner').innerHTML = `This is a preview copy, so it won't get new versions. <a href="${esc(live)}">Open the live app</a>, and use More, Save a backup here, then Restore there to bring your jobs.`; $('#copyBanner').hidden = false; }
   if ('serviceWorker' in navigator && !inFrame) {
     try {
       const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
