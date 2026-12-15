@@ -95,7 +95,7 @@
         <li><b>Expenses and what you kept</b><span class="tag ok">Ready</span></li>
         <li><b>Repeat client reminders</b><span class="tag ok">Ready</span></li>
         <li><b>Send invoices by text or email</b><span class="tag ok">Ready</span></li>
-        <li><b>Car checklist</b><span class="tag">Next</span></li>
+        <li><b>Car checklist</b><span class="tag ok">Ready</span></li>
       </ul>
       <p class="muted">New tools show up as tabs in this same app, so there is only ever one app to open.</p>
     </div>
@@ -198,6 +198,7 @@
     <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Pet hair in back, wants monthly, gate code is on their text"></textarea></label>
     <button type="submit" class="savebig">Save job</button>
     <button type="button" class="ghost wide" id="jobInvoiceBtn" data-act="invoiceFromJob" hidden>Make an invoice or receipt for this job</button>
+    <button type="button" class="ghost wide" id="jobCheckBtn" data-act="jobCheck" hidden>Car checklist for this job</button>
     <button type="button" class="danger" id="delJob" data-act="deleteJob" hidden>Delete this job</button>
   </form>
 </div>
@@ -294,6 +295,31 @@
   </form>
 </div>
 
+<div class="sheet" id="checkSheet" hidden>
+  <div class="sheet-body">
+    <div class="sheet-head">
+      <button type="button" class="link" id="checkBack" data-act="closeCheck" hidden>Back</button><span class="ckspacer"></span>
+      <b id="checkTitle">Car checklist</b>
+      <button type="button" class="link strong" data-act="closeCheck">Done</button>
+    </div>
+    <p class="muted" id="checkSub" style="margin:6px 2px 0"></p>
+    <div class="ckprog"><div class="ckbar" id="checkBar"></div><span id="checkCount"></span></div>
+    <div class="seg" id="checkSeg" role="tablist"><button type="button" data-cv="3d">3D car</button><button type="button" data-cv="flat">Flat layout</button></div>
+    <div class="ckstage">
+      <svg id="car3d" viewBox="0 0 340 260" role="img" aria-label="3D car. Drag to turn it, tap a part to mark it."></svg>
+      <svg id="carFlat" viewBox="0 0 340 382" role="img" aria-label="The car unfolded flat. Tap a part to mark it." hidden></svg>
+    </div>
+    <div class="ckviews" id="ckViews"><button type="button" class="chip" data-ckv="driver">Driver side</button><button type="button" class="chip" data-ckv="front">Front</button><button type="button" class="chip" data-ckv="passenger">Passenger</button><button type="button" class="chip" data-ckv="back">Back</button><button type="button" class="chip" data-ckv="top">Top</button></div>
+    <p class="muted small center" id="ckHint"></p>
+    <p class="cklast" id="ckLast" aria-live="polite">&nbsp;</p>
+    <h3 class="sp">Inside</h3>
+    <svg id="carCabin" class="ckcabin" viewBox="0 0 340 150" role="img" aria-label="Inside of the car from above. Tap a part to mark it."></svg>
+    <div class="cklegend"><span><i class="ckdot"></i>Not started</span><span><i class="ckdot gold"></i>Almost done</span><span><i class="ckdot green"></i>Done</span></div>
+    <details class="cklist"><summary>All parts as a list</summary><div id="ckList"></div></details>
+    <div class="docacts"><button type="button" class="ghost" data-act="ckAllDone">Mark everything done</button><button type="button" class="ghost" data-act="ckClear">Start over</button></div>
+    <p class="muted small center" style="margin-top:14px">Saved on this phone as you tap.</p>
+  </div>
+</div>
 <div class="sheet" id="pasteSheet" hidden>
   <div class="sheet-body">
     <div class="sheet-head">
@@ -388,6 +414,7 @@
 
 <div class="toast" id="toast" hidden><span id="toastText"></span><button id="toastBtn" hidden></button></div>
 
+<script src="car.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

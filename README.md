@@ -11,6 +11,7 @@ One phone app for the detailing business. It works with no signal and keeps ever
 - **Jobs > Done:** every job, grouped by month, with search. Tap a job to edit or delete it (delete has Undo).
 - **Log a job (+ button):** date, client, vehicle, size, service, add-ons, amount paid (filled in from the price list, can be changed), tip, how they paid, money put toward savings (20% and 30% buttons), notes.
 - **Expenses:** add gas, supplies, equipment and fees from Home or Money. Money then shows earned, expenses and what you kept, the bars show what you kept, Home shows kept next to this week and month, and the savings card says what you kept after expenses.
+- **Car checklist:** open it from today's booking on Home, from a booking, or from a job. Switch between a 3D car you can drag to turn (with Driver side, Front, Passenger, Back and Top buttons) and a flat layout of the car unfolded like paper. Tap a part once for gold (almost done), again for green (done), and again to clear it. The inside has its own drawing: dash, front seats, back seats, floor, door panels and trunk space. Progress shows on Home, the booking and the job, and it's saved as you tap. When you log the job from a booking, its checklist moves with it.
 - **Money:** last 8 weeks or 6 months as bars, this week or month by service and by payment method, expenses by type, savings by month, and "Add money set aside" for savings that didn't come from a job.
 - **More:** your business details for invoices and quotes, savings goal (starts at $500), week start day, the price list (from the website, editable), backup and restore, and install help.
 
@@ -55,8 +56,12 @@ Each new tool is a new tab in this same app (jobs, clients, invoices and quotes,
 ## What syncing with the booking site would take
 The booking site and its owner desk are on ChatGPT's site builder, behind Sign in with ChatGPT, and no other app can read its bookings. So 1.3 reads bookings you copy and paste in. Fully automatic sync would mean moving the bookings to a place you own: export the site and its appointments (OpenAI's help says to ask Codex for the export), host the site yourself, and keep bookings in a small online database with a free plan, like Supabase or Cloudflare D1. Home Base would then get a Sync button. Every record already has an `id` and `updatedAt`, so that can be added later without losing anything.
 
+## Showing clients their car later
+Each checklist is saved as `{ id, bookingId, jobId, clientId, client, vehicle, size, parts, updatedAt }`, where `parts` only lists parts you've marked, as `"gold"` or `"green"`. The part ids and names are in `car.js` (`HBCar.PARTS`), and `HBCar.draw3D`, `drawFlat` and `drawCabin` can draw any checklist without the rest of the app. So a read-only client page later only needs a copy of one checklist record; nothing here sends it anywhere yet.
+
 ## Files
 - `index.html`, `app.css`, `app.js`: the app
+- `car.js`: the car checklist drawings and the list of car parts
 - `sw.js`: offline cache (bump `VERSION` there whenever a file changes)
 - `manifest.webmanifest`, `icons/`: home screen name and icon
 - `netlify.toml`: tells Netlify to publish this folder as is

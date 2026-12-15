@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -20,7 +20,7 @@ const now = () => new Date().toISOString();
 
 function freshState() {
   return {
-    v: 5, jobs: [], savings: [], clients: [], docs: [], bookings: [], expenses: [],
+    v: 6, jobs: [], savings: [], clients: [], docs: [], bookings: [], expenses: [], checks: [],
     settings: {
       goal: 500, weekStart: 1, lastBackup: null, remindDays: 3, nextInvoice: 1001, nextQuote: 1001, biz: { ...BIZ_DEFAULT },
       services: DEFAULT_SERVICES.map(([name, a, b, c]) => ({ id: uid(), name, prices: { sedan: a, two: b, three: c } })),
@@ -116,7 +116,7 @@ function ensureClient(name, vehicle, size) {
 }
 /* Version 1.0 kept only a client name on each job. Build the client list from those names, keeping every job as it was. */
 function migrate(st) {
-  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= []; st.bookings ||= []; st.expenses ||= [];
+  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= []; st.bookings ||= []; st.expenses ||= []; st.checks ||= [];
   if (st.settings.remindDays == null) st.settings.remindDays = 3;
   st.settings.biz = { ...BIZ_DEFAULT, ...(st.settings.biz || {}) };
   st.settings.nextInvoice ||= 1001; st.settings.nextQuote ||= 1001;
@@ -128,7 +128,7 @@ function migrate(st) {
     j.clientId = c ? c.id : '';
   });
   S = before;
-  st.v = 5;
+  st.v = 6;
   return st;
 }
 const clientJobs = c => S.jobs.filter(j => j.clientId === c.id);
@@ -333,7 +333,7 @@ function renderMore() {
 }
 async function storageInfo() {
   const n = (k, a, b) => k + ' ' + (k === 1 ? a : b);
-  let t = `${n(S.jobs.length, 'job', 'jobs')}, ${n(S.bookings.length, 'booking', 'bookings')}, ${n(S.clients.length, 'client', 'clients')}, ${n(S.docs.length, 'invoice or quote', 'invoices and quotes')}, ${n(S.expenses.length, 'expense', 'expenses')} and ${n(S.savings.length, 'savings entry', 'savings entries')}, saved on this phone only.`;
+  let t = `${n(S.jobs.length, 'job', 'jobs')}, ${n(S.bookings.length, 'booking', 'bookings')}, ${n(S.clients.length, 'client', 'clients')}, ${n(S.docs.length, 'invoice or quote', 'invoices and quotes')}, ${n(S.expenses.length, 'expense', 'expenses')}, ${n(S.checks.length, 'car checklist', 'car checklists')} and ${n(S.savings.length, 'savings entry', 'savings entries')}, saved on this phone only.`;
   try { if (navigator.storage && navigator.storage.persisted && await navigator.storage.persisted()) t += ' The phone has marked this storage as kept.'; } catch (e) {}
   $('#storageInfo').textContent = t;
 }
@@ -393,6 +393,9 @@ function openJob(j, forClient) {
   const inv = j && S.docs.find(d => d.jobId === j.id && d.kind === 'invoice');
   $('#jobInvoiceBtn').hidden = !j;
   $('#jobInvoiceBtn').textContent = inv ? 'Open its invoice ' + inv.number : 'Make a receipt or invoice for this job';
+  const jc = j && checkForJob(j);
+  $('#jobCheckBtn').hidden = !j;
+  $('#jobCheckBtn').textContent = jc && checkCounts(jc).any ? 'Car checklist · ' + checkCounts(jc).short : 'Car checklist for this job';
   refreshSheet();
   openSheet('#jobSheet');
 }
@@ -415,7 +418,7 @@ function saveJob(e) {
   if (c && !c.plan && svc) { const p = planFromService(svc.name); if (p) { c.plan = p; c.updatedAt = now(); planNote = '. ' + firstName(c.name) + ' is now on ' + PLANS[p].toLowerCase(); } }
   if (old) S.jobs[S.jobs.findIndex(x => x.id === old.id)] = j; else S.jobs.push(j);
   const pb = !old && pendingBooking && bookingById(pendingBooking.id);
-  if (pb) { Object.assign(pb, { status: 'done', jobId: j.id, updatedAt: now() }); pendingBooking = null; }
+  if (pb) { Object.assign(pb, { status: 'done', jobId: j.id, updatedAt: now() }); S.checks.forEach(ch => { if (ch.bookingId === pb.id && !ch.jobId) { ch.jobId = j.id; ch.updatedAt = now(); } }); pendingBooking = null; }
   persist(); closeSheet(); render();
   toast((old ? 'Job updated' : (pb ? 'Booking done. Job saved: ' : 'Job saved: ') + money(total(j))) + planNote);
   askPersist();
@@ -880,10 +883,80 @@ function renderUpCard() {
   if (card.hidden) return;
   const todays = list.filter(b => b.date === t), show = (todays.length ? todays : list).slice(0, 3);
   const head = todays.length ? `Today · ${todays.length} ${todays.length === 1 ? 'booking' : 'bookings'}` : list.length ? 'Next booking' : 'Bookings to wrap up';
-  card.innerHTML = `<h3 style="margin:0">${esc(head)}</h3><div class="duelist">${show.map(b => (todays.length ? '' : `<div class="muted small" style="margin:2px 2px -4px">${esc(dayLabel(b.date))}</div>`) + bookingRow(b)).join('')}</div>` +
+  const ckRow = b => { const ch = checkForBooking(b), cc = ch && checkCounts(ch); return `<div class="duerow">${bookingRow(b)}<div class="mini"><button type="button" class="ckmini" data-act="openCheck" data-bid="${esc(b.id)}">${ckDots(ch)}${cc && cc.any ? 'Car checklist · ' + esc(cc.short) : 'Start the car checklist'}</button></div></div>`; };
+  card.innerHTML = `<h3 style="margin:0">${esc(head)}</h3><div class="duelist">${show.map(b => (todays.length ? ckRow(b) : `<div class="muted small" style="margin:2px 2px -4px">${esc(dayLabel(b.date))}</div>` + bookingRow(b))).join('')}</div>` +
     (late.length ? `<p class="small" style="margin:10px 0 0"><a href="#jobs" data-act="showUp">${late.length} past ${late.length === 1 ? 'booking isn\'t' : 'bookings aren\'t'} marked done yet</a></p>` : '');
 }
 function safeUrl(u) { u = String(u || '').trim(); if (!u) return ''; if (!/^https?:\/\//i.test(u)) u = 'https://' + u; try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch (e) { return ''; } }
+
+/* ---------- car checklist ---------- */
+/* A checklist is { id, bookingId, jobId, clientId, client, vehicle, size, parts: { partId: 'gold' | 'green' } }.
+   Parts that aren't started are left out, so the same record can later be shown read-only to the client. */
+let curCheck = null, checkBack = null, ckView = '3d', car3d = null, lastPart = '';
+const checkForBooking = b => S.checks.find(c => c.bookingId === b.id) || (b.jobId && S.checks.find(c => c.jobId === b.jobId)) || null;
+const checkForJob = j => S.checks.find(c => c.jobId === j.id) || (() => { const b = S.bookings.find(x => x.jobId === j.id); return b ? S.checks.find(c => c.bookingId === b.id) : null; })() || null;
+function checkCounts(ch) {
+  const v = Object.values(ch ? ch.parts : {}), all = HBCar.PARTS.length, green = v.filter(x => x === 'green').length, gold = v.filter(x => x === 'gold').length;
+  return { all, green, gold, any: green + gold > 0, short: green === all ? 'all done' : `${green} of ${all} done${gold ? ', ' + gold + ' almost' : ''}` };
+}
+function ckDots(ch) {
+  const c = checkCounts(ch), w = n => (n / c.all * 100).toFixed(1);
+  return `<span class="ckpie" aria-hidden="true"><i class="g" style="width:${w(c.green)}%"></i><i class="y" style="width:${w(c.gold)}%"></i></span>`;
+}
+function openCheck(src, back) {
+  const b = src.booking, j = src.job;
+  let ch = b ? checkForBooking(b) : checkForJob(j);
+  if (!ch) {
+    const from = b || j, c = clientById(from.clientId);
+    ch = { id: uid(), bookingId: b ? b.id : (S.bookings.find(x => x.jobId === j.id) || {}).id || '', jobId: j ? j.id : b.jobId || '', clientId: from.clientId || '', client: (c && c.name) || from.client || '', vehicle: from.vehicle || '', size: from.size || '', parts: {}, createdAt: now(), updatedAt: now(), fresh: true };
+  }
+  curCheck = ch; checkBack = back || null; lastPart = '';
+  $('#checkBack').hidden = !back;
+  if (!car3d) car3d = HBCar.attach3D($('#car3d'), () => curCheck ? curCheck.parts : {});
+  else car3d.reset();
+  openSheet('#checkSheet');
+  renderCheck();
+}
+function renderCheck() {
+  const ch = curCheck; if (!ch) return;
+  const c = checkCounts(ch);
+  $('#checkTitle').textContent = ch.client ? firstName(ch.client) + "'s car" : 'Car checklist';
+  $('#checkSub').textContent = [ch.vehicle, sizeName(ch.size)].filter(Boolean).join(' · ') || 'Tap a part once when it\'s almost done, and again when it\'s done.';
+  $('#checkCount').textContent = c.green === c.all ? 'Every part is done' : `${c.green} of ${c.all} done` + (c.gold ? ` · ${c.gold} almost` : '');
+  $('#checkBar').innerHTML = `<i class="g" style="width:${(c.green / c.all * 100).toFixed(1)}%"></i><i class="y" style="width:${(c.gold / c.all * 100).toFixed(1)}%"></i>`;
+  document.querySelectorAll('#checkSeg button').forEach(x => x.classList.toggle('on', x.dataset.cv === ckView));
+  $('#car3d').hidden = ckView !== '3d'; $('#carFlat').hidden = ckView !== 'flat'; $('#ckViews').hidden = ckView !== '3d';
+  $('#ckHint').textContent = ckView === '3d' ? 'Drag to turn the car. Tap a part: once for gold, again for green.' : 'Tap a part: once for gold, again for green, again to clear.';
+  if (ckView === '3d') car3d.redraw(); else HBCar.drawFlat($('#carFlat'), ch.parts);
+  HBCar.drawCabin($('#carCabin'), ch.parts);
+  const st = lastPart && ch.parts[lastPart];
+  $('#ckLast').innerHTML = lastPart ? `<b>${esc(HBCar.LABEL[lastPart])}</b> <span class="ckstate ${st || 'none'}">${st === 'green' ? 'Done' : st === 'gold' ? 'Almost done' : 'Not started'}</span>` : '&nbsp;';
+  const row = p => { const s = ch.parts[p.id]; return `<button type="button" class="ckrow" data-part="${p.id}"><span>${esc(p.label)}</span><span class="ckstate ${s || 'none'}">${s === 'green' ? 'Done' : s === 'gold' ? 'Almost' : 'Not started'}</span></button>`; };
+  $('#ckList').innerHTML = `<h4>Outside</h4>${HBCar.PARTS.filter(p => p.area === 'outside').map(row).join('')}<h4>Inside</h4>${HBCar.PARTS.filter(p => p.area === 'inside').map(row).join('')}`;
+  $('#ckList').previousElementSibling.textContent = `All ${c.all} parts as a list`;
+}
+function storeCheck() {
+  const ch = curCheck; ch.updatedAt = now();
+  if (ch.fresh) { delete ch.fresh; S.checks.push(ch); }
+  persist(); clearTimeout(storeCheck.t); storeCheck.t = setTimeout(render, 400);
+}
+function tapPart(id) {
+  const ch = curCheck; if (!ch || !HBCar.LABEL[id]) return;
+  const next = { undefined: 'gold', gold: 'green', green: undefined }[ch.parts[id]];
+  if (next) ch.parts[id] = next; else delete ch.parts[id];
+  lastPart = id; storeCheck(); renderCheck();
+}
+function setAllParts(val) {
+  const ch = curCheck, before = { ...ch.parts };
+  ch.parts = val ? Object.fromEntries(HBCar.PARTS.map(p => [p.id, val])) : {};
+  lastPart = ''; storeCheck(); renderCheck();
+  toast(val ? 'Every part marked done' : 'Checklist cleared', 'Undo', () => { ch.parts = before; storeCheck(); if (curCheck === ch && !$('#checkSheet').hidden) renderCheck(); render(); });
+}
+function closeCheck() {
+  const back = checkBack; curCheck = null; checkBack = null;
+  if (back) back(); else closeSheet();
+  render();
+}
 
 /* booking sheet */
 const BF = () => $('#bookForm').elements;
@@ -919,6 +992,7 @@ function openBooking(b, opts = {}) {
     const links = [b.phone && b.status === 'booked' && `<a class="alt" href="${esc(smsTo(b.phone, confirmText(b)))}">Confirm by text</a>`, b.phone && `<a href="${esc(telHref(b.phone))}">Call</a>`, b.phone && `<a href="${esc(smsHref(b.phone))}">Text</a>`, b.address && `<a href="${esc('https://maps.apple.com/?q=' + encodeURIComponent(b.address))}" target="_blank" rel="noopener">Map</a>`].filter(Boolean).join('');
     $('#bookTop').innerHTML = `<p class="muted" style="margin:8px 0 0">${esc(dayLabel(b.date))}${b.time ? ' at ' + esc(time12(b.time)) : ''}${b.status === 'cancelled' ? ' · Cancelled' : b.status === 'done' ? ' · Done' : ''}${b.serviceName && !S.settings.services.some(s => s.id === b.serviceId) ? ' · Booked as "' + esc(b.serviceName) + '"' : ''}</p>${links ? `<div class="actions">${links}</div>` : ''}`;
     const acts = [];
+    if (b.status !== 'cancelled') { const bc = checkForBooking(b), cc = bc && checkCounts(bc); acts.push(`<button type="button" class="ckbtn" data-act="bookingCheck">${cc && cc.any ? 'Car checklist · ' + cc.short : 'Open the car checklist'}</button>`); }
     if (b.status === 'booked') acts.push(`<button type="button" class="peach" data-act="bookingDone">Done: log the job</button>`, `<button type="button" class="ghost" data-act="bookingQuote">Make a quote</button>`, `<button type="button" class="ghost" data-act="cancelBooking">Client cancelled</button>`);
     else if (b.status === 'done' && b.jobId && S.jobs.some(j => j.id === b.jobId)) acts.push(`<button type="button" class="ghost" data-act="bookingJob">Open the job</button>`);
     else acts.push(`<button type="button" class="ghost" data-act="rebook">Put back on the schedule</button>`);
@@ -1210,9 +1284,11 @@ async function importFile(file) {
   const cleanBooking = x => clean(x) && typeof x.status === 'string';
   const [bookings, ab] = mergeList(S.bookings || [], (data.bookings || []).filter(cleanBooking));
   const [expenses, ax] = mergeList(S.expenses || [], (data.expenses || []).filter(x => clean(x) && typeof x.amount === 'number'));
-  S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; S.expenses = expenses; migrate(S); fixNumbers();
+  const cleanCheck = x => x && typeof x.id === 'string' && x.parts && typeof x.parts === 'object' && !Array.isArray(x.parts);
+  const [checks, ak] = mergeList(S.checks || [], (data.checks || []).filter(cleanCheck).map(x => ({ ...x, parts: Object.fromEntries(Object.entries(x.parts).filter(([k, v]) => HBCar.LABEL[k] && (v === 'gold' || v === 'green'))) })));
+  S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; S.expenses = expenses; S.checks = checks; migrate(S); fixNumbers();
   if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, remindDays: Number.isFinite(Number(st.remindDays)) && st.remindDays !== null ? Number(st.remindDays) : S.settings.remindDays, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
-  persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'}, ${ax} ${ax === 1 ? 'expense' : 'expenses'} and ${as} savings ${as === 1 ? 'entry' : 'entries'}.`);
+  persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'}, ${ax} ${ax === 1 ? 'expense' : 'expenses'}${ak ? ', ' : ' and '}${as} savings ${as === 1 ? 'entry' : 'entries'}${ak ? ` and ${ak} car ${ak === 1 ? 'checklist' : 'checklists'}` : ''}.`);
 }
 
 /* ---------- price list editing ---------- */
@@ -1231,8 +1307,11 @@ function onPriceInput(e) {
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar]');
+  const t = e.target.closest('[data-part],[data-cv],[data-ckv],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar]');
   if (!t) return;
+  if (t.hasAttribute('data-part')) { tapPart(t.getAttribute('data-part')); return; }
+  if (t.dataset.cv) { ckView = t.dataset.cv; renderCheck(); return; }
+  if (t.dataset.ckv) { if (car3d) car3d.setView(t.dataset.ckv); return; }
   if (t.dataset.job) { openJob(S.jobs.find(j => j.id === t.dataset.job)); return; }
   if (t.dataset.client) { openClient(clientById(t.dataset.client)); return; }
   if (t.dataset.car) { const c = clientByName(F().client.value), v = c && c.vehicles.find(x => x.id === t.dataset.car); if (v) { F().vehicle.value = v.desc; if (v.size) form.size = v.size; refreshSheet(); } return; }
@@ -1256,6 +1335,12 @@ document.addEventListener('click', async e => {
   const act = t.dataset.act;
   if (act === 'newJob') openJob();
   else if (act === 'closeSheet') closeSheet();
+  else if (act === 'openCheck') { const b = bookingById(t.dataset.bid); if (b) openCheck({ booking: b }); }
+  else if (act === 'bookingCheck') { const b = editingBooking; if (b) openCheck({ booking: b }, () => openBooking(bookingById(b.id) || b)); }
+  else if (act === 'jobCheck') { const j = editingJob; if (j) openCheck({ job: j }, () => openJob(S.jobs.find(x => x.id === j.id) || j)); }
+  else if (act === 'closeCheck') closeCheck();
+  else if (act === 'ckAllDone') setAllParts('green');
+  else if (act === 'ckClear') { if (!curCheck || !checkCounts(curCheck).any || await confirmBox('Clear every part on this checklist?', 'Clear')) setAllParts(null); }
   else if (act === 'deleteJob') { if (await confirmBox('Delete this job?', 'Delete')) deleteJob(); }
   else if (act === 'useSuggest') { const sg = suggested(); if (sg) { F().amount.value = sg.total; form.amountTouched = false; refreshSheet(); } }
   else if (act === 'save20' || act === 'save30') { const f = F(); const base = num(f.amount.value) + num(f.tip.value); f.saved.value = base ? r2(base * (act === 'save20' ? .2 : .3)) : ''; }
@@ -1372,7 +1457,7 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
 (async () => {
   const saved = await load();
   S = migrate(saved && saved.settings ? saved : freshState());
-  if (!saved || saved.v !== 5) persist();
+  if (!saved || saved.v !== 6) persist();
   const top = $('.top'), setTop = () => document.documentElement.style.setProperty('--toph', top.offsetHeight + 'px');
   setTop(); if ('ResizeObserver' in window) new ResizeObserver(setTop).observe(top);
   net(); route();
