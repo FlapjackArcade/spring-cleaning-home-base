@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -1268,8 +1268,15 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
         const w = reg.installing;
         w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); });
       });
+      navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'hb-hello' && e.source) e.source.postMessage('hb-here'); });
+      /* A new version took over. Reload now, or wait until an open form is closed so nothing typed is lost. */
       let reloaded = false;
-      navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+      const reloadNow = () => { if (!reloaded) { reloaded = true; location.reload(); } };
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!openEl) return reloadNow();
+        toast('Home Base updated. It will reload when you close this form.', 'Reload', reloadNow);
+        const wait = setInterval(() => { if (!openEl) { clearInterval(wait); reloadNow(); } }, 1000);
+      });
     } catch (e) {}
   }
 })();
