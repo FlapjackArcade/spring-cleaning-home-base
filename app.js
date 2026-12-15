@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -17,7 +17,7 @@ const now = () => new Date().toISOString();
 
 function freshState() {
   return {
-    v: 3, jobs: [], savings: [], clients: [], docs: [],
+    v: 4, jobs: [], savings: [], clients: [], docs: [], bookings: [],
     settings: {
       goal: 500, weekStart: 1, lastBackup: null, nextInvoice: 1001, nextQuote: 1001, biz: { ...BIZ_DEFAULT },
       services: DEFAULT_SERVICES.map(([name, a, b, c]) => ({ id: uid(), name, prices: { sedan: a, two: b, three: c } })),
@@ -110,7 +110,7 @@ function ensureClient(name, vehicle, size) {
 }
 /* Version 1.0 kept only a client name on each job. Build the client list from those names, keeping every job as it was. */
 function migrate(st) {
-  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= [];
+  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= []; st.bookings ||= [];
   st.settings.biz = { ...BIZ_DEFAULT, ...(st.settings.biz || {}) };
   st.settings.nextInvoice ||= 1001; st.settings.nextQuote ||= 1001;
   st.clients.forEach(c => { c.vehicles ||= []; });
@@ -121,7 +121,7 @@ function migrate(st) {
     j.clientId = c ? c.id : '';
   });
   S = before;
-  st.v = 3;
+  st.v = 4;
   return st;
 }
 const clientJobs = c => S.jobs.filter(j => j.clientId === c.id);
@@ -160,6 +160,7 @@ function renderHome() {
   $('#hMonth').textContent = money(sum(mo, total)); $('#hMonthJobs').textContent = mo.length + (mo.length === 1 ? ' job' : ' jobs');
   $('#saveCard').innerHTML = savingsSummary();
   renderUnpaidCard();
+  renderUpCard();
   const due = S.clients.filter(c => c.plan).map(c => [c, clientStats(c)]).filter(([, st]) => st.due).sort((a, b) => a[1].next.localeCompare(b[1].next));
   $('#dueCard').hidden = !due.length;
   if (due.length) $('#dueCard').innerHTML = `<h3 style="margin:0">Due for a visit</h3><div class="duelist">${due.slice(0, 4).map(([c, st]) => `<button class="job" data-client="${esc(c.id)}"><b>${esc(c.name)}</b><span class="amt"><span class="badge due">Due</span></span><span class="sub">${esc(dueText(st))}${c.phone ? ' · ' + esc(c.phone) : ''}</span></button>`).join('')}</div>`;
@@ -187,6 +188,11 @@ function savingsSummary() {
 }
 
 function renderJobs() {
+  if (!jobKind) jobKind = activeBookings().length ? 'up' : 'done';
+  document.querySelectorAll('#jobSeg button').forEach(b => b.classList.toggle('on', b.dataset.jk === jobKind));
+  $('#search').placeholder = jobKind === 'up' ? 'Search bookings' : 'Search client, car, service, notes';
+  $('#upView').hidden = jobKind !== 'up'; $('#jobList').hidden = jobKind === 'up';
+  if (jobKind === 'up') { renderUpcoming(); return; }
   const q = $('#search').value.trim().toLowerCase();
   let list = sortedJobs();
   if (q) list = list.filter(j => [j.client, j.vehicle, jobService(j), j.notes, j.method, (j.addons || []).map(a => a.name).join(' '), sizeName(j.size)].join(' ').toLowerCase().includes(q));
@@ -269,7 +275,7 @@ function renderMore() {
 }
 async function storageInfo() {
   const n = (k, a, b) => k + ' ' + (k === 1 ? a : b);
-  let t = `${n(S.jobs.length, 'job', 'jobs')}, ${n(S.clients.length, 'client', 'clients')}, ${n(S.docs.length, 'invoice or quote', 'invoices and quotes')} and ${n(S.savings.length, 'savings entry', 'savings entries')}, saved on this phone only.`;
+  let t = `${n(S.jobs.length, 'job', 'jobs')}, ${n(S.bookings.length, 'booking', 'bookings')}, ${n(S.clients.length, 'client', 'clients')}, ${n(S.docs.length, 'invoice or quote', 'invoices and quotes')} and ${n(S.savings.length, 'savings entry', 'savings entries')}, saved on this phone only.`;
   try { if (navigator.storage && navigator.storage.persisted && await navigator.storage.persisted()) t += ' The phone has marked this storage as kept.'; } catch (e) {}
   $('#storageInfo').textContent = t;
 }
@@ -307,7 +313,7 @@ function refreshCars() {
   $('#carChips').innerHTML = cars.length ? cars.map(v => `<button type="button" class="chip car" data-car="${esc(v.id)}">${esc(v.desc)}${v.size ? ' · ' + esc(sizeName(v.size)) : ''}</button>`).join('') : '';
 }
 function openJob(j, forClient) {
-  editingJob = j || null;
+  editingJob = j || null; pendingBooking = null;
   const f = F();
   $('#serviceSel').innerHTML = S.settings.services.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('') +
     (j && j.serviceId && !S.settings.services.some(s => s.id === j.serviceId) ? `<option value="${esc(j.serviceId)}">${esc(j.serviceName || 'Old service')}</option>` : '');
@@ -347,8 +353,10 @@ function saveJob(e) {
   const c = ensureClient(j.client, j.vehicle, j.size);
   if (c) { j.clientId = c.id; j.client = c.name; }
   if (old) S.jobs[S.jobs.findIndex(x => x.id === old.id)] = j; else S.jobs.push(j);
+  const pb = !old && pendingBooking && bookingById(pendingBooking.id);
+  if (pb) { Object.assign(pb, { status: 'done', jobId: j.id, updatedAt: now() }); pendingBooking = null; }
   persist(); closeSheet(); render();
-  toast(old ? 'Job updated' : 'Job saved: ' + money(total(j)));
+  toast(old ? 'Job updated' : (pb ? 'Booking done. Job saved: ' : 'Job saved: ') + money(total(j)));
   askPersist();
 }
 function deleteJob() {
@@ -397,7 +405,7 @@ function openClient(c) {
   $('#delClient').hidden = !c;
   if (c) {
     const st = clientStats(c);
-    const acts = [c.phone && `<a href="${esc(telHref(c.phone))}">Call</a>`, c.phone && `<a href="${esc(smsHref(c.phone))}">Text</a>`, c.email && `<a href="mailto:${esc(c.email)}">Email</a>`, `<button type="button" class="alt" data-act="jobForClient">Log a job</button>`, `<button type="button" class="alt" data-act="quoteForClient">Quote</button>`].filter(Boolean).join('');
+    const acts = [c.phone && `<a href="${esc(telHref(c.phone))}">Call</a>`, c.phone && `<a href="${esc(smsHref(c.phone))}">Text</a>`, c.email && `<a href="mailto:${esc(c.email)}">Email</a>`, `<button type="button" class="alt" data-act="jobForClient">Log a job</button>`, `<button type="button" class="alt" data-act="bookForClient">Book</button>`, `<button type="button" class="alt" data-act="quoteForClient">Quote</button>`].filter(Boolean).join('');
     $('#clientTop').innerHTML = `<div class="stats4"><div><small>Spent</small><b>${money(st.spent)}</b></div><div><small>Jobs</small><b>${st.js.length}</b></div><div><small>Last visit</small><b>${st.last ? esc(parse(st.last).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })) : 'None'}</b></div><div><small>Per job</small><b>${money(st.js.length ? st.spent / st.js.length : 0)}</b></div></div>
       ${st.next ? `<p class="${st.due ? '' : 'muted'}" style="margin:10px 0 0"><span class="badge${st.due ? ' due' : ''}" style="margin:0 6px 0 0">${st.due ? 'Due' : 'Plan'}</span>${esc(dueText(st))}</p>` : ''}
       <div class="actions">${acts}</div>`;
@@ -432,7 +440,7 @@ function openSheet(sel) { if (openEl) openEl.hidden = true; openEl = $(sel); ope
 function closeSheet() { if (openEl) openEl.hidden = true; openEl = null; document.body.classList.remove('sheet-open'); document.body.style.overflow = ''; }
 
 /* ---------- invoices and quotes ---------- */
-const BIZ_DEFAULT = { name: 'Spring Cleaning', phone: '', email: '', site: '', pay: '', footer: 'Thank you for your business.', quoteDays: 14 };
+const BIZ_DEFAULT = { name: 'Spring Cleaning', phone: '', email: '', site: '', pay: '', footer: 'Thank you for your business.', quoteDays: 14, desk: '' };
 const DOC_LABEL = { invoice: 'Invoice', quote: 'Quote' };
 const STATUS_LABEL = { draft: 'Draft', sent: 'Sent', accepted: 'Accepted', declined: 'Declined', invoiced: 'Invoiced', paid: 'Paid' };
 let docKind = 'invoice', editingDoc = null, payingDoc = null;
@@ -732,6 +740,297 @@ async function shareDoc() {
   if (d.status === 'draft') toast(shared ? 'If you sent it, mark it as sent.' : 'Copied. If you send it, mark it as sent.', 'Mark sent', () => { Object.assign(d, { status: 'sent', updatedAt: now() }); persist(); render(); });
 }
 
+/* ---------- bookings (pasted from the booking desk) ---------- */
+let jobKind = null, editingBooking = null, pendingBooking = null, parsed = [];
+let bform = { size: 'sedan', addons: [] };
+const bookingById = id => S.bookings.find(b => b.id === id);
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function time12(t) { if (!t) return ''; const [h, m] = t.split(':').map(Number); return ((h % 12) || 12) + (m ? ':' + String(m).padStart(2, '0') : '') + (h < 12 ? ' AM' : ' PM'); }
+const bookingKey = b => [b.date, b.time || '', norm(b.client)].join('|');
+const activeBookings = () => S.bookings.filter(b => b.status === 'booked');
+function dayLabel(s) {
+  const t = today(), tm = ymd(addDays(new Date(), 1));
+  return s === t ? 'Today' : s === tm ? 'Tomorrow' : shortDate(s);
+}
+function bookingPrice(b) {
+  if (b.price) return b.price;
+  const s = S.settings.services.find(x => x.id === b.serviceId);
+  const base = s ? (s.prices[b.size || 'sedan'] ?? s.prices.sedan ?? 0) : 0;
+  return r2((base || 0) + sum((b.addonIds || []).map(id => S.settings.addons.find(a => a.id === id)).filter(Boolean), a => a.price || 0));
+}
+function bookingRow(b) {
+  const svc = b.serviceName || svcName(b.serviceId);
+  const sub = [svc, b.vehicle, b.address].filter(Boolean).join(' · ');
+  const p = bookingPrice(b);
+  return `<button class="job" data-booking="${esc(b.id)}"><b>${b.time ? `<span class="when">${esc(time12(b.time))}</span>` : ''}${esc(b.client || 'No name')}${b.status === 'cancelled' ? '<span class="badge cancel">Cancelled</span>' : ''}</b><span class="amt">${p ? money(p) : ''}</span><span class="sub">${esc(sub || 'No details yet')}</span></button>`;
+}
+const byWhen = (a, b) => a.date.localeCompare(b.date) || (a.time || '99').localeCompare(b.time || '99');
+function renderUpcoming() {
+  const desk = safeUrl(S.settings.biz.desk);
+  $('#deskLink').innerHTML = desk ? `<a href="${esc(desk)}" target="_blank" rel="noopener">Open my booking desk</a>` : '';
+  const q = norm($('#search').value);
+  let list = activeBookings();
+  if (q) list = list.filter(b => norm([b.client, b.vehicle, b.address, b.serviceName, b.notes, b.phone].join(' ')).includes(q));
+  list.sort(byWhen);
+  const t = today(), late = list.filter(b => b.date < t), next = list.filter(b => b.date >= t);
+  if (!list.length) { $('#upList').innerHTML = `<div class="empty" style="margin-top:12px">${q ? 'No bookings match that search.' : 'No bookings coming up. Copy them from your booking desk and tap <b>Paste from booking desk</b>, or add one by hand.'}</div>`; return; }
+  const groups = {}; next.forEach(b => (groups[b.date] ||= []).push(b));
+  $('#upList').innerHTML = (late.length ? `<div class="dayh late">Not marked done yet<span>${late.length}</span></div><div class="list">${late.map(bookingRow).join('')}</div>` : '') +
+    Object.keys(groups).map(d => `<div class="dayh">${esc(dayLabel(d))}<span>${groups[d].length} · ${money(sum(groups[d], bookingPrice))}</span></div><div class="list">${groups[d].map(bookingRow).join('')}</div>`).join('');
+}
+function renderUpCard() {
+  const t = today(), list = activeBookings().filter(b => b.date >= t).sort(byWhen), late = activeBookings().filter(b => b.date < t);
+  const card = $('#upCard'); card.hidden = !list.length && !late.length;
+  if (card.hidden) return;
+  const todays = list.filter(b => b.date === t), show = (todays.length ? todays : list).slice(0, 3);
+  const head = todays.length ? `Today · ${todays.length} ${todays.length === 1 ? 'booking' : 'bookings'}` : list.length ? 'Next booking' : 'Bookings to wrap up';
+  card.innerHTML = `<h3 style="margin:0">${esc(head)}</h3><div class="duelist">${show.map(b => (todays.length ? '' : `<div class="muted small" style="margin:2px 2px -4px">${esc(dayLabel(b.date))}</div>`) + bookingRow(b)).join('')}</div>` +
+    (late.length ? `<p class="small" style="margin:10px 0 0"><a href="#jobs" data-act="showUp">${late.length} past ${late.length === 1 ? 'booking isn\'t' : 'bookings aren\'t'} marked done yet</a></p>` : '');
+}
+function safeUrl(u) { u = String(u || '').trim(); if (!u) return ''; if (!/^https?:\/\//i.test(u)) u = 'https://' + u; try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch (e) { return ''; } }
+
+/* booking sheet */
+const BF = () => $('#bookForm').elements;
+function bookSuggest() {
+  const f = BF(), b = { serviceId: f.service.value, size: bform.size, addonIds: bform.addons, price: 0 };
+  const p = bookingPrice(b);
+  $('#bookSuggest').textContent = p ? 'Price list: ' + money(p) : '';
+  f.price.placeholder = p ? money(p).slice(1) : 'From your price list';
+}
+function refreshBookSheet() {
+  $('#bookSizeSeg').innerHTML = SIZES.map(([k, n]) => `<button type="button" class="${bform.size === k ? 'on' : ''}" data-bsize="${k}">${esc(n)}</button>`).join('');
+  $('#bookAddons').innerHTML = S.settings.addons.map(a => `<button type="button" class="chip${bform.addons.includes(a.id) ? ' on' : ''}" data-baddon="${esc(a.id)}">${esc(a.name)} +${money(a.price || 0)}</button>`).join('');
+  const c = clientByName(BF().client.value), cs = c ? c.vehicles : [];
+  $('#bookCarChips').innerHTML = cs.map(v => `<button type="button" class="chip car" data-bcar="${esc(v.id)}">${esc(v.desc)}${v.size ? ' · ' + esc(sizeName(v.size)) : ''}</button>`).join('');
+  bookSuggest();
+}
+function openBooking(b, opts = {}) {
+  editingBooking = b || null;
+  const f = BF(), c = opts.client || (b && clientById(b.clientId)) || null;
+  $('#bookService').innerHTML = `<option value="">Not set</option>` + S.settings.services.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+  $('#bookClientList').innerHTML = [...new Set(S.clients.map(x => x.name))].sort().map(n => `<option value="${esc(n)}">`).join('');
+  f.date.value = b ? b.date : today(); f.time.value = b ? b.time || '' : '';
+  f.client.value = b ? b.client || '' : c ? c.name : '';
+  f.phone.value = b ? b.phone || '' : c ? c.phone || '' : ''; f.email.value = b ? b.email || '' : c ? c.email || '' : '';
+  f.address.value = b ? b.address || '' : c ? c.area || '' : '';
+  f.vehicle.value = b ? b.vehicle || '' : c && c.vehicles.length === 1 ? c.vehicles[0].desc : '';
+  f.service.value = b && S.settings.services.some(s => s.id === b.serviceId) ? b.serviceId : '';
+  f.price.value = b && b.price ? b.price : ''; f.notes.value = b ? b.notes || '' : '';
+  bform = { size: b ? b.size || 'sedan' : c && c.vehicles[0] && c.vehicles[0].size || 'sedan', addons: b ? [...(b.addonIds || [])] : [] };
+  $('#bookTitle').textContent = b ? (b.client || 'Booking') : 'New booking';
+  $('#delBook').hidden = !b;
+  if (b) {
+    const links = [b.phone && `<a href="${esc(telHref(b.phone))}">Call</a>`, b.phone && `<a href="${esc(smsHref(b.phone))}">Text</a>`, b.address && `<a href="${esc('https://maps.apple.com/?q=' + encodeURIComponent(b.address))}" target="_blank" rel="noopener">Map</a>`].filter(Boolean).join('');
+    $('#bookTop').innerHTML = `<p class="muted" style="margin:8px 0 0">${esc(dayLabel(b.date))}${b.time ? ' at ' + esc(time12(b.time)) : ''}${b.status === 'cancelled' ? ' · Cancelled' : b.status === 'done' ? ' · Done' : ''}${b.serviceName && !S.settings.services.some(s => s.id === b.serviceId) ? ' · Booked as "' + esc(b.serviceName) + '"' : ''}</p>${links ? `<div class="actions">${links}</div>` : ''}`;
+    const acts = [];
+    if (b.status === 'booked') acts.push(`<button type="button" class="peach" data-act="bookingDone">Done: log the job</button>`, `<button type="button" class="ghost" data-act="bookingQuote">Make a quote</button>`, `<button type="button" class="ghost" data-act="cancelBooking">Client cancelled</button>`);
+    else if (b.status === 'done' && b.jobId && S.jobs.some(j => j.id === b.jobId)) acts.push(`<button type="button" class="ghost" data-act="bookingJob">Open the job</button>`);
+    else acts.push(`<button type="button" class="ghost" data-act="rebook">Put back on the schedule</button>`);
+    $('#bookActions').innerHTML = `<div class="docacts">${acts.join('')}</div>`;
+  } else { $('#bookTop').innerHTML = ''; $('#bookActions').innerHTML = ''; }
+  refreshBookSheet();
+  openSheet('#bookSheet');
+}
+function readBooking() {
+  const f = BF(), old = editingBooking, svc = S.settings.services.find(s => s.id === f.service.value);
+  return { ...(old || {}), id: old ? old.id : uid(), createdAt: old ? old.createdAt : now(), updatedAt: now(), status: old ? old.status : 'booked', source: old ? old.source : 'hand',
+    date: f.date.value || today(), time: f.time.value, client: f.client.value.trim(), clientId: '', phone: f.phone.value.trim(), email: f.email.value.trim(), address: f.address.value.trim(),
+    vehicle: f.vehicle.value.trim(), size: bform.size, serviceId: svc ? svc.id : '', serviceName: svc ? svc.name : (old && !f.service.value ? old.serviceName || '' : ''), addonIds: [...bform.addons], price: num(f.price.value), notes: f.notes.value.trim() };
+}
+function linkClient(b) {
+  const c = ensureClient(b.client, b.vehicle, b.size);
+  if (!c) return;
+  b.clientId = c.id; b.client = c.name;
+  let ch = false;
+  if (b.phone && !c.phone) { c.phone = b.phone; ch = true; }
+  if (b.email && !c.email) { c.email = b.email; ch = true; }
+  if (b.address && !c.area) { c.area = b.address; ch = true; }
+  if (ch) c.updatedAt = now();
+}
+function commitBooking() {
+  const b = readBooking();
+  linkClient(b);
+  const i = S.bookings.findIndex(x => x.id === b.id);
+  if (i >= 0) S.bookings[i] = b; else S.bookings.push(b);
+  editingBooking = b; persist(); return b;
+}
+function saveBooking(e) {
+  e.preventDefault();
+  const isNew = !editingBooking, b = commitBooking();
+  closeSheet(); render(); toast(isNew ? `Booked: ${b.client || 'booking'}, ${dayLabel(b.date)}${b.time ? ' at ' + time12(b.time) : ''}` : 'Booking updated');
+}
+function deleteBooking() {
+  const b = editingBooking; if (!b) return;
+  S.bookings = S.bookings.filter(x => x.id !== b.id); persist(); closeSheet(); render();
+  toast('Booking deleted', 'Undo', () => { S.bookings.push(b); persist(); render(); });
+}
+function bookingStatus(st) { const b = commitBooking(); b.status = st; b.updatedAt = now(); persist(); closeSheet(); render(); return b; }
+function bookingDone() {
+  const b = commitBooking();
+  closeSheet();
+  openJob(null, clientById(b.clientId));
+  const f = F();
+  f.date.value = b.date <= today() ? b.date : today();
+  f.client.value = b.client; f.vehicle.value = b.vehicle || f.vehicle.value;
+  if (b.serviceId && S.settings.services.some(s => s.id === b.serviceId)) f.service.value = b.serviceId;
+  if (b.notes) f.notes.value = b.notes;
+  form.size = b.size || form.size; form.addons = (b.addonIds || []).filter(id => S.settings.addons.some(a => a.id === id));
+  if (b.price) { f.amount.value = b.price; form.amountTouched = true; } else form.amountTouched = false;
+  refreshCars(); refreshSheet();
+  pendingBooking = b;
+  $('#sheetTitle').textContent = 'Log the finished job';
+}
+
+/* reading pasted bookings */
+const LABELS = [
+  ['client', /^(customer|client|full name|name|booked by|contact)\b/i],
+  ['phone', /^(phone|mobile|cell|tel|telephone|phone number)\b/i],
+  ['email', /^(e-?mail|email address)\b/i],
+  ['address', /^(address|location|service address|where|street)\b/i],
+  ['vehicle', /^(vehicle|car|make|model|year\/make\/model|vehicle info)\b/i],
+  ['size', /^(vehicle size|size|vehicle type|type of vehicle)\b/i],
+  ['service', /^(service|package|services|detail type|what)\b/i],
+  ['addons', /^(add-?ons?|extras?|upgrades?|options)\b/i],
+  ['date', /^(date|day|appointment date|appointment|when|scheduled(?: for)?)\b/i],
+  ['time', /^(time|start time|arrival|arrival time|time slot|slot)\b/i],
+  ['notes', /^(notes?|comments?|message|instructions|details|special requests?)\b/i],
+  ['price', /^(price|total|amount|estimate|quote|cost)\b/i]
+];
+function labelOf(line) {
+  const m = line.match(/^([A-Za-z][A-Za-z \/-]{1,30}?)\s*:\s*(.*)$/) || line.match(/^([A-Za-z][A-Za-z \/]{1,30}?)\s+[-–—]\s+(.*)$/);
+  if (!m) return null;
+  for (const [k, re] of LABELS) if (re.test(m[1].trim())) return [k, m[2].trim()];
+  return null;
+}
+const IGNORE_DATE = /^(booked|created|submitted|received|requested|placed|updated|paid)\b.*\b(on|at)\b/i;
+function findDate(s, ref) {
+  ref = ref || new Date(); s = String(s);
+  const fix = (y, mo, d) => { if (mo < 1 || mo > 12 || d < 1 || d > 31) return null; const x = new Date(y, mo - 1, d); return x.getMonth() === mo - 1 ? ymd(x) : null; };
+  const guessYear = (mo, d) => { const y = ref.getFullYear(); const x = new Date(y, mo - 1, d); return (ref - x) / 864e5 > 60 ? y + 1 : y; };
+  let m = s.match(/\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/); if (m) return fix(+m[1], +m[2], +m[3]);
+  m = s.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/); if (m) { const y = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : guessYear(+m[1], +m[2]); return fix(y, +m[1], +m[2]); }
+  m = s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*(20\d{2}))?/i);
+  if (m) { const mo = MONTHS.indexOf(m[1].toLowerCase().slice(0, 3)) + 1; return fix(m[3] ? +m[3] : guessYear(mo, +m[2]), mo, +m[2]); }
+  m = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?:,?\s*(20\d{2}))?/i);
+  if (m) { const mo = MONTHS.indexOf(m[2].toLowerCase().slice(0, 3)) + 1; return fix(m[3] ? +m[3] : guessYear(mo, +m[1]), mo, +m[1]); }
+  if (/\btoday\b/i.test(s)) return ymd(ref);
+  if (/\btomorrow\b/i.test(s)) return ymd(addDays(ref, 1));
+  return null;
+}
+function findTime(s) {
+  let m = String(s).match(/\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\.?\b/i);
+  if (m) { let h = +m[1] % 12; if (/p/i.test(m[3])) h += 12; const mi = +(m[2] || 0); if (h < 24 && mi < 60) return String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0'); }
+  m = String(s).match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (m) return String(+m[1]).padStart(2, '0') + ':' + m[2];
+  if (/\bnoon\b/i.test(s)) return '12:00';
+  return '';
+}
+const PHONE = /(\+?1[\s.-]?)?\(?\b(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})\b/;
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+function sizeFrom(s) {
+  if (/\b(3|three)[\s-]?row|third[\s-]row|minivan|\b[78][\s-]?seat|suburban|yukon xl|expedition|sequoia|odyssey|sienna|pacifica|navigator|escalade/i.test(s)) return 'three';
+  if (/\b(2|two)[\s-]?row|\bsuv\b|\btruck\b|pickup|crossover|f-?150|silverado|tacoma|rav4|cr-?v|tahoe|4runner|wrangler|jeep|explorer/i.test(s)) return 'two';
+  if (/\bsedan|coupe|hatchback|compact|civic|corolla|camry|accord|altima|model 3|mustang/i.test(s)) return 'sedan';
+  return '';
+}
+function splitBlocks(text) {
+  const lines = String(text).replace(/\r/g, '').replace(/ /g, ' ').split('\n').map(l => l.trim());
+  const blocks = []; let cur = [], hasDate = false, hasName = false;
+  const flush = () => { if (cur.length) blocks.push(cur); cur = []; hasDate = false; hasName = false; };
+  for (const line of lines) {
+    if (!line) { if (cur.length && hasDate && (hasName || cur.length > 2)) flush(); continue; }
+    const lab = labelOf(line), isDate = !IGNORE_DATE.test(line) && (lab ? lab[0] === 'date' && !!findDate(lab[1]) : !!findDate(line));
+    if ((isDate && hasDate) || (lab && lab[0] === 'client' && hasName)) flush();
+    cur.push(line);
+    if (isDate) hasDate = true;
+    if (lab && lab[0] === 'client') hasName = true;
+  }
+  flush();
+  return blocks;
+}
+function parseBlock(lines, ref) {
+  if (lines.length <= 2 && lines.some(l => /\t|\s\|\s|\s·\s/.test(l))) lines = lines.flatMap(l => l.split(/\t+|\s+\|\s+|\s+·\s+/)).map(x => x.trim()).filter(Boolean);
+  const b = { date: '', time: '', client: '', phone: '', email: '', address: '', vehicle: '', size: '', serviceId: '', serviceName: '', addonIds: [], price: 0, notes: '' };
+  const all = lines.join('\n'), used = new Set();
+  lines.forEach((line, i) => {
+    const lab = labelOf(line); if (!lab) return;
+    const [k, v] = lab; if (!v) return; used.add(i);
+    if (k === 'date') { b.date ||= findDate(v, ref) || ''; b.time ||= findTime(v); }
+    else if (k === 'time') b.time ||= findTime(v);
+    else if (k === 'price') { const m = v.match(/(\d+(?:\.\d{1,2})?)/); if (m) b.price = num(m[1]); }
+    else if (k === 'size') b.size = sizeFrom(v) || b.size;
+    else if (k === 'phone') { const m = v.match(PHONE); b.phone = m ? m[0].trim() : v; }
+    else if (k === 'email') { const m = v.match(EMAIL); b.email = m ? m[0] : v; }
+    else if (k === 'notes') b.notes = b.notes ? b.notes + '\n' + v : v;
+    else if (k === 'service' || k === 'addons') b['_' + k] = (b['_' + k] ? b['_' + k] + ', ' : '') + v;
+    else if (!b[k]) b[k] = v;
+  });
+  if (!b.date) for (const l of lines) { if (IGNORE_DATE.test(l)) continue; const d = findDate(l, ref); if (d) { b.date = d; b.time ||= findTime(l); break; } }
+  if (!b.time) for (const l of lines) { if (IGNORE_DATE.test(l) || PHONE.test(l)) continue; const t = findTime(l); if (t) { b.time = t; break; } }
+  if (!b.phone) { const m = all.match(PHONE); if (m) b.phone = m[0].trim(); }
+  if (!b.email) { const m = all.match(EMAIL); if (m) b.email = m[0]; }
+  if (!b.price) { const ms = [...all.matchAll(/\$\s?(\d{1,4}(?:\.\d{2})?)/g)].map(m => +m[1]); const tl = lines.find(l => /total|price|estimate|amount/i.test(l) && /\$/.test(l)); if (tl) { const m = tl.match(/\$\s?(\d{1,4}(?:\.\d{2})?)/); if (m) b.price = +m[1]; } else if (ms.length === 1) b.price = ms[0]; }
+  // service and add-ons from the price list names
+  const flat = t => ' ' + String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+  const has = (t, name) => { const n = flat(name); return n.trim().length > 1 && flat(t).includes(n); };
+  const svcText = b._service || all, byLen = (a, c) => c.name.length - a.name.length;
+  const svc = [...S.settings.services].filter(s => norm(s.name) !== 'other').sort(byLen).find(s => has(svcText, s.name));
+  if (svc) { b.serviceId = svc.id; b.serviceName = svc.name; } else if (b._service) b.serviceName = b._service.split(',')[0].trim();
+  const addText = (b._addons || '') + '\n' + (b._service || '') + (b._addons || b._service ? '' : all);
+  b.addonIds = S.settings.addons.filter(a => has(addText, a.name)).map(a => a.id);
+  if (!b.size) b.size = sizeFrom((b.vehicle || '') + ' ' + all) || '';
+  // unlabeled guesses
+  const plain = lines.map((l, i) => [l, i]).filter(([l, i]) => !used.has(i));
+  if (!b.vehicle) { const v = plain.find(([l]) => /\b(19[89]\d|20[0-3]\d)\s+[A-Za-z]/.test(l) && !findDate(l) && !PHONE.test(l)); if (v) { b.vehicle = v[0]; used.add(v[1]); } }
+  if (!b.address) { const a = plain.find(([l, i]) => !used.has(i) && (/^\d{2,6}\s+\S+.*\b(st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|way|ct|court|pl|place|pkwy|parkway|cir|circle|trl|trail|loop|hwy)\b/i.test(l) || /\b(az|arizona)\s+\d{5}\b/i.test(l))); if (a) { b.address = a[0]; used.add(a[1]); } }
+  if (!b.client) {
+    const known = [...S.settings.services, ...S.settings.addons].map(x => norm(x.name));
+    const n = plain.find(([l, i]) => !used.has(i) && /[A-Za-z]/.test(l) && l.length <= 40 && !findDate(l) && !findTime(l) && !PHONE.test(l) && !EMAIL.test(l) && !/\$|\d{3,}/.test(l) && !known.some(k => norm(l).includes(k)) && !/^(new|upcoming|booking|bookings|appointment|appointments|confirmed|pending|status|details|view|edit|cancel)\b/i.test(l) && l.split(/\s+/).length <= 4);
+    if (n) b.client = n[0].replace(/\s*[|·•,]\s*$/, '');
+  }
+  delete b._service; delete b._addons;
+  return b;
+}
+function tableBlocks(text) {
+  const SEP = /\t+|\s+\|\s+/;
+  const lines = String(text).replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean);
+  const rows = lines.filter(l => SEP.test(l));
+  if (rows.length < 2 || rows.length < lines.length * 0.6) return null;
+  const cells = rows.map(r => r.split(SEP).map(c => c.trim()));
+  const head = !findDate(rows[0]) && cells[0].some(c => labelOf(c + ':')) ? cells.shift() : null;
+  return cells.map(cs => cs.map((c, i) => head && head[i] && labelOf(head[i] + ': x') ? head[i] + ': ' + c : c).filter(Boolean));
+}
+function parseBookings(text, ref) {
+  const out = [];
+  (tableBlocks(text) || splitBlocks(text)).forEach(bl => { const b = parseBlock(bl, ref); if (b.date && (b.client || b.phone || b.email || b.serviceName || b.vehicle)) out.push(b); });
+  return out;
+}
+function openPaste() {
+  parsed = []; $('#pasteText').value = ''; $('#pasteResult').innerHTML = '';
+  const desk = safeUrl(S.settings.biz.desk);
+  $('#pasteDesk').innerHTML = desk ? `<p style="margin:0 0 8px"><a href="${esc(desk)}" target="_blank" rel="noopener">Open my booking desk</a></p>` : `<p class="muted small" style="margin:0 0 8px">Tip: add your booking desk's address under More to get a button that opens it.</p>`;
+  $('#clipBtn').hidden = !(navigator.clipboard && navigator.clipboard.readText);
+  openSheet('#pasteSheet');
+}
+function showParsed() {
+  const keys = new Set(S.bookings.map(bookingKey));
+  const seen = new Set();
+  parsed.forEach(b => { const k = bookingKey(b); b._dupe = keys.has(k) || seen.has(k); b._pick = !b._dupe; seen.add(k); });
+  const n = parsed.filter(b => b._pick).length;
+  if (!parsed.length) { $('#pasteResult').innerHTML = `<div class="empty" style="margin-top:12px">I couldn't find a booking with a date in that text. Try copying a bit more, so each booking's date and name come along, or add it by hand.</div>`; return; }
+  $('#pasteResult').innerHTML = `<h3 class="sp">Found ${parsed.length} ${parsed.length === 1 ? 'booking' : 'bookings'}</h3>` + parsed.map((b, i) => {
+    const what = [b.serviceName, b.vehicle, b.size && sizeName(b.size)].filter(Boolean).join(' · ');
+    const missing = [!b.client && 'no name', !b.time && 'no time', !b.serviceId && 'service not matched'].filter(Boolean);
+    return `<label class="prow-b${b._dupe ? ' dupe' : ''}"><input type="checkbox" data-pick="${i}"${b._pick ? ' checked' : ''}><span><b>${esc(dayLabel(b.date))}${b.time ? ', ' + esc(time12(b.time)) : ''} · ${esc(b.client || 'No name')}</b><span class="muted">${esc(what || 'No service or car found')}${b.price ? ' · ' + money(b.price) : ''}${b.address ? '<br>' + esc(b.address) : ''}</span>${b._dupe ? '<span class="flag">Already in Home Base</span>' : missing.length ? `<span class="flag" style="color:var(--muted)">${esc(missing.join(', '))}</span>` : ''}</span></label>`;
+  }).join('') + `<button type="button" class="savebig" data-act="addParsed" id="addParsedBtn"${n ? '' : ' disabled'}>Add ${n} ${n === 1 ? 'booking' : 'bookings'}</button><p class="muted small center">You can fix anything after, by tapping the booking.</p>`;
+}
+function addParsed() {
+  const picks = parsed.filter(b => b._pick);
+  picks.forEach(p => { const b = { ...p, id: uid(), createdAt: now(), updatedAt: now(), status: 'booked', source: 'paste' }; delete b._pick; delete b._dupe; if (!b.size) b.size = 'sedan'; linkClient(b); S.bookings.push(b); });
+  persist(); closeSheet(); jobKind = 'up'; if (view !== 'jobs') location.hash = '#jobs'; render();
+  toast(`Added ${picks.length} ${picks.length === 1 ? 'booking' : 'bookings'}`);
+}
+
 /* ---------- confirm + toast ---------- */
 function confirmBox(text, yes) {
   return new Promise(res => {
@@ -793,7 +1092,7 @@ async function importFile(file) {
   try { data = JSON.parse(await read(file)); } catch (e) { toast('That file isn\'t a Home Base backup.'); return; }
   if (!data || !Array.isArray(data.jobs) || !data.settings) { toast('That file isn\'t a Home Base backup.'); return; }
   const clean = x => x && typeof x.id === 'string' && typeof x.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date);
-  const empty = !S.jobs.length && !S.savings.length && !S.clients.length && !(S.docs || []).length;
+  const empty = !S.jobs.length && !S.savings.length && !S.clients.length && !(S.docs || []).length && !(S.bookings || []).length;
   const cleanClient = x => x && typeof x.id === 'string' && typeof x.name === 'string';
   const [clients, ac] = mergeList(S.clients, (data.clients || []).filter(cleanClient));
   S.clients = clients.map(c => ({ ...c, vehicles: Array.isArray(c.vehicles) ? c.vehicles : [] }));
@@ -801,9 +1100,11 @@ async function importFile(file) {
   const [savings, as] = mergeList(S.savings, (data.savings || []).filter(clean));
   const cleanDoc = x => clean(x) && (x.kind === 'invoice' || x.kind === 'quote') && Array.isArray(x.lines);
   const [docs, ad] = mergeList(S.docs || [], (data.docs || []).filter(cleanDoc));
-  S.jobs = jobs; S.savings = savings; S.docs = docs; migrate(S); fixNumbers();
+  const cleanBooking = x => clean(x) && typeof x.status === 'string';
+  const [bookings, ab] = mergeList(S.bookings || [], (data.bookings || []).filter(cleanBooking));
+  S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; migrate(S); fixNumbers();
   if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
-  persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'} and ${as} savings ${as === 1 ? 'entry' : 'entries'}.`);
+  persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'} and ${as} savings ${as === 1 ? 'entry' : 'entries'}.`);
 }
 
 /* ---------- price list editing ---------- */
@@ -822,7 +1123,7 @@ function onPriceInput(e) {
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-act],[data-job],[data-save],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod]');
+  const t = e.target.closest('[data-act],[data-job],[data-save],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar]');
   if (!t) return;
   if (t.dataset.job) { openJob(S.jobs.find(j => j.id === t.dataset.job)); return; }
   if (t.dataset.client) { openClient(clientById(t.dataset.client)); return; }
@@ -833,6 +1134,11 @@ document.addEventListener('click', async e => {
   if (t.dataset.method) { form.method = form.method === t.dataset.method ? '' : t.dataset.method; refreshSheet(); return; }
   if (t.dataset.p) { period = t.dataset.p; renderMoney(); return; }
   if (t.dataset.doc) { openDoc(docById(t.dataset.doc)); return; }
+  if (t.dataset.booking) { openBooking(bookingById(t.dataset.booking)); return; }
+  if (t.dataset.jk) { jobKind = t.dataset.jk; renderJobs(); return; }
+  if (t.dataset.bsize) { bform.size = t.dataset.bsize; refreshBookSheet(); return; }
+  if (t.dataset.baddon) { const id = t.dataset.baddon; bform.addons = bform.addons.includes(id) ? bform.addons.filter(x => x !== id) : [...bform.addons, id]; refreshBookSheet(); return; }
+  if (t.dataset.bcar) { const c = clientByName(BF().client.value), v = c && c.vehicles.find(x => x.id === t.dataset.bcar); if (v) { BF().vehicle.value = v.desc; if (v.size) bform.size = v.size; refreshBookSheet(); } return; }
   if (t.dataset.dk) { docKind = t.dataset.dk; renderDocs(); return; }
   if (t.dataset.dsize) { setDocSize(t.dataset.dsize); return; }
   if (t.dataset.dcar) { const c = clientByName(DF().client.value), v = c && c.vehicles.find(x => x.id === t.dataset.dcar); if (v) { DF().vehicle.value = v.desc; if (v.size && v.size !== dform.size) setDocSize(v.size); } return; }
@@ -851,6 +1157,26 @@ document.addEventListener('click', async e => {
   else if (act === 'deleteClient') { if (await confirmBox('Delete this client? Their jobs stay in your records.', 'Delete')) deleteClient(); }
   else if (act === 'exportClientsCsv') exportClientsCsv();
   else if (act === 'newDoc') openDoc(null, { kind: docKind });
+  else if (act === 'newBooking') openBooking();
+  else if (act === 'bookForClient') { const c = editingClient; closeSheet(); openBooking(null, { client: c }); }
+  else if (act === 'pasteBookings') openPaste();
+  else if (act === 'pasteFromClipboard') { try { $('#pasteText').value = await navigator.clipboard.readText(); parsed = parseBookings($('#pasteText').value); showParsed(); } catch (err) { toast('Your phone didn\'t allow that. Press and hold in the box and tap Paste.'); } }
+  else if (act === 'readPaste') { parsed = parseBookings($('#pasteText').value); showParsed(); }
+  else if (act === 'addParsed') addParsed();
+  else if (act === 'showUp') { e.preventDefault(); jobKind = 'up'; location.hash = '#jobs'; }
+  else if (act === 'bookingDone') bookingDone();
+  else if (act === 'cancelBooking') { if (await confirmBox('Mark this booking as cancelled? It leaves your schedule, and you can put it back later.', 'Cancelled')) { bookingStatus('cancelled'); toast('Booking marked cancelled'); } }
+  else if (act === 'rebook') { bookingStatus('booked'); toast('Back on the schedule'); }
+  else if (act === 'bookingJob') { const j = S.jobs.find(x => x.id === editingBooking.jobId); if (j) openJob(j); }
+  else if (act === 'bookingQuote') {
+    const b = commitBooking(); closeSheet(); openDoc(null, { kind: 'quote', client: clientById(b.clientId) });
+    DF().vehicle.value = b.vehicle || DF().vehicle.value; dform.size = b.size || dform.size;
+    const svc = S.settings.services.find(x => x.id === b.serviceId);
+    if (svc) dform.lines.push({ id: uid(), desc: svc.name, qty: 1, price: svcPrice(svc, dform.size) ?? '', svc: svc.id, auto: true });
+    (b.addonIds || []).forEach(id => { const a = S.settings.addons.find(x => x.id === id); if (a) dform.lines.push({ id: uid(), desc: a.name, qty: 1, price: a.price || 0 }); });
+    refreshDocSheet();
+  }
+  else if (act === 'deleteBooking') { if (await confirmBox('Delete this booking?', 'Delete')) deleteBooking(); }
   else if (act === 'quoteForClient') { const c = editingClient; closeSheet(); openDoc(null, { kind: 'quote', client: c }); }
   else if (act === 'addLine') { dform.lines.push({ id: uid(), desc: '', qty: 1, price: '' }); lineRows(); const ins = $('#lineRows').querySelectorAll('[data-lf="desc"]'); ins[ins.length - 1].focus(); }
   else if (act === 'delLine') { const id = t.closest('[data-line]').dataset.line; dform.lines = dform.lines.filter(l => l.id !== id); lineRows(); docTotalLive(); }
@@ -886,6 +1212,10 @@ $('#jobForm').addEventListener('submit', saveJob);
 $('#saveForm').addEventListener('submit', saveSaving);
 $('#clientForm').addEventListener('submit', saveClient);
 $('#docForm').addEventListener('submit', saveDoc);
+$('#bookForm').addEventListener('submit', saveBooking);
+$('#bookService').addEventListener('change', bookSuggest);
+$('#bookForm').elements.client.addEventListener('input', () => { const c = clientByName(BF().client.value); const f = BF(); if (c && !editingBooking) { if (!f.phone.value) f.phone.value = c.phone || ''; if (!f.email.value) f.email.value = c.email || ''; if (!f.address.value) f.address.value = c.area || ''; } refreshBookSheet(); });
+$('#pasteResult').addEventListener('change', e => { const i = e.target.dataset.pick; if (i == null) return; parsed[+i]._pick = e.target.checked; const n = parsed.filter(b => b._pick).length, btn = $('#addParsedBtn'); btn.textContent = `Add ${n} ${n === 1 ? 'booking' : 'bookings'}`; btn.disabled = !n; });
 $('#payForm').addEventListener('submit', savePay);
 $('#addFromList').addEventListener('change', e => addFromList(e.target.value));
 $('#lineRows').addEventListener('input', e => { const row = e.target.closest('[data-line]'); const l = row && dform.lines.find(x => x.id === row.dataset.line); if (!l) return; const k = e.target.dataset.lf; l[k] = e.target.value; if (k === 'price') l.auto = false; docTotalLive(); });
@@ -923,7 +1253,7 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
 (async () => {
   const saved = await load();
   S = migrate(saved && saved.settings ? saved : freshState());
-  if (!saved || saved.v !== 3) persist();
+  if (!saved || saved.v !== 4) persist();
   const top = $('.top'), setTop = () => document.documentElement.style.setProperty('--toph', top.offsetHeight + 'px');
   setTop(); if ('ResizeObserver' in window) new ResizeObserver(setTop).observe(top);
   net(); route();

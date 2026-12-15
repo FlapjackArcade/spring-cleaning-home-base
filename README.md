@@ -6,7 +6,8 @@ One phone app for the detailing business. It works with no signal and keeps ever
 - **Home:** this week and this month earned, savings progress toward the monthly goal, recent jobs, a reminder to save a backup.
 - **Clients:** everyone you've done a job for, built from the names on your jobs. Each client has phone, email, area, cars, notes and a maintenance plan (every 2 weeks or monthly). Call, Text and Email buttons, total spent, job history, and a Due badge when a plan visit is coming up. Due clients also show on Home.
 - **Invoices and quotes:** make a quote or invoice from the price list (prices follow the car size), with your own lines, quantities and a discount. Quotes go Draft, Sent, then Client said yes or no, and a yes becomes an invoice in one tap. Invoices go Draft, Sent, Paid, with an Overdue badge past the due date. Mark as paid can add the job to your earnings, and any logged job can make a paid receipt. Preview shows a branded page; Share as text opens the phone's share menu and Print or save PDF makes a PDF. Nothing is sent to anyone unless you send it yourself. Unpaid invoices show on Home.
-- **Jobs:** every job, grouped by month, with search. Tap a job to edit or delete it (delete has Undo).
+- **Bookings (Jobs > Coming up):** your schedule, by day. Copy bookings from your booking desk and tap **Paste from booking desk**: Home Base finds each booking's date, time, name, phone, email, address, car, size, service, add-ons and price, skips ones it already has, and links them to clients. You can also add one by hand or from a client. **Done: log the job** opens Log a job filled in from the booking. A booking can also become a quote, or be marked cancelled. Today's bookings show on Home. Add your booking desk's address under More for an Open button.
+- **Jobs > Done:** every job, grouped by month, with search. Tap a job to edit or delete it (delete has Undo).
 - **Log a job (+ button):** date, client, vehicle, size, service, add-ons, amount paid (filled in from the price list, can be changed), tip, how they paid, money put toward savings (20% and 30% buttons), notes.
 - **Money:** last 8 weeks or 6 months as bars, this week or month by service and by payment method, savings by month, and "Add money set aside" for savings that didn't come from a job.
 - **More:** your business details for invoices and quotes, savings goal (starts at $500), week start day, the price list (from the website, editable), backup and restore, and install help.
@@ -47,13 +48,10 @@ Log jobs only in the installed app. On iPhone the home screen app keeps its own 
 - **Spreadsheet (CSV)** exports all jobs for Numbers, Excel or Google Sheets.
 
 ## Adding more tools later
-Each new tool is a new tab in this same app (Clients and invoices and quotes are in; booking site sync is next). Every record has an `id`, `createdAt` and `updatedAt`, so data can be merged and synced later.
+Each new tool is a new tab in this same app (jobs, clients, invoices and quotes, and bookings are in). Every record has an `id`, `createdAt` and `updatedAt`, so data can be merged and synced later.
 
 ## What syncing with the booking site would take
-The booking site and its owner desk are on ChatGPT's site builder, behind Sign in with ChatGPT. There is no known way for another app to read its bookings. Options:
-1. **Move the bookings to a place you own:** export the site code and appointments (OpenAI's help page says to ask Codex for the export), host the site yourself, and keep bookings in a small online database (for example Supabase or Cloudflare D1, both with free plans). Home Base then gets a "Sync" button that pulls new bookings and pushes job updates when you have signal.
-2. **Lighter middle step:** if the site builder can email each new booking, Home Base could read a pasted or forwarded booking and fill in a job.
-Sync would always be on request. The app keeps working offline either way.
+The booking site and its owner desk are on ChatGPT's site builder, behind Sign in with ChatGPT, and no other app can read its bookings. So 1.3 reads bookings you copy and paste in. Fully automatic sync would mean moving the bookings to a place you own: export the site and its appointments (OpenAI's help says to ask Codex for the export), host the site yourself, and keep bookings in a small online database with a free plan, like Supabase or Cloudflare D1. Home Base would then get a Sync button. Every record already has an `id` and `updatedAt`, so that can be added later without losing anything.
 
 ## Files
 - `index.html`, `app.css`, `app.js`: the app

@@ -35,6 +35,7 @@
       </div>
       <button class="big" data-act="newJob">Log a finished job</button>
     </div>
+    <div class="card" id="upCard" hidden></div>
     <div class="card" id="dueCard" hidden></div>
     <div class="card" id="unpaidCard" hidden></div>
     <div class="card" id="saveCard"></div>
@@ -44,7 +45,15 @@
   </section>
 
   <section class="view" id="v-jobs" hidden>
-    <div class="searchbar"><input id="search" type="search" placeholder="Search client, car, service, notes" autocomplete="off"></div>
+    <div class="searchbar">
+      <div class="seg" id="jobSeg"><button data-jk="up">Coming up</button><button data-jk="done">Done</button></div>
+      <input id="search" type="search" placeholder="Search client, car, service, notes" autocomplete="off" style="margin-top:8px">
+    </div>
+    <div id="upView" hidden>
+      <div class="btnrow"><button class="addbtn" data-act="pasteBookings" style="flex:2 1 180px">Paste from booking desk</button><button class="addbtn ghostbtn" data-act="newBooking" style="flex:1 1 110px">Add booking</button></div>
+      <div id="deskLink"></div>
+      <div id="upList"></div>
+    </div>
     <div id="jobList"></div>
   </section>
 
@@ -79,7 +88,7 @@
         <li><b>Jobs and earnings</b><span class="tag ok">Ready</span></li>
         <li><b>Clients</b><span class="tag ok">Ready</span></li>
         <li><b>Invoices and quotes</b><span class="tag ok">Ready</span></li>
-        <li><b>Booking site sync</b><span class="tag">Next</span></li>
+        <li><b>Bookings from your booking desk</b><span class="tag ok">Ready</span></li>
       </ul>
       <p class="muted">New tools show up as tabs in this same app, so there is only ever one app to open.</p>
     </div>
@@ -95,6 +104,11 @@
       <label class="field"><span>How to pay you</span><textarea data-biz="pay" rows="2" placeholder="e.g. Cash, card, or Zelle to the phone number above"></textarea></label>
       <label class="field"><span>Bottom note</span><textarea data-biz="footer" rows="2"></textarea></label>
       <label class="field"><span>Quotes are good for (days)</span><input data-biz="quoteDays" type="number" inputmode="numeric" min="1" step="1"></label>
+    </div>
+    <div class="card">
+      <h3>Booking desk</h3>
+      <p class="muted">Paste the web address of the page where you see new bookings. Home Base then shows a button to open it, so you can copy bookings and paste them in.</p>
+      <label class="field"><span>Booking desk address</span><input data-biz="desk" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="https://"></label>
     </div>
     <div class="card">
       <h3>Savings goal</h3>
@@ -212,6 +226,58 @@
     <div id="clientJobs"></div>
     <button type="button" class="danger" id="delClient" data-act="deleteClient" hidden>Delete this client</button>
   </form>
+</div>
+
+<div class="sheet" id="bookSheet" hidden>
+  <form id="bookForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b id="bookTitle">New booking</b>
+      <button type="submit" class="link strong">Save</button>
+    </div>
+    <div id="bookTop"></div>
+    <div class="grid2">
+      <label class="field"><span>Date</span><input name="date" type="date" required></label>
+      <label class="field"><span>Time</span><input name="time" type="time"></label>
+    </div>
+    <label class="field"><span>Client</span><input name="client" list="bookClientList" autocomplete="off" placeholder="Name"></label>
+    <datalist id="bookClientList"></datalist>
+    <div class="grid2">
+      <label class="field"><span>Phone</span><input name="phone" type="tel" inputmode="tel" autocomplete="off"></label>
+      <label class="field"><span>Email</span><input name="email" type="email" inputmode="email" autocapitalize="off" autocomplete="off"></label>
+    </div>
+    <label class="field"><span>Address</span><input name="address" autocomplete="off" placeholder="Where the car will be"></label>
+    <div class="chips carchips" id="bookCarChips"></div>
+    <label class="field"><span>Vehicle</span><input name="vehicle" autocomplete="off" placeholder="e.g. 2019 Tahoe, white"></label>
+    <div class="field"><span>Size</span><div class="seg" id="bookSizeSeg"></div></div>
+    <label class="field"><span>Service</span><select name="service" id="bookService"></select></label>
+    <div class="field"><span>Add-ons</span><div class="chips" id="bookAddons"></div></div>
+    <label class="field"><span>Price ($)</span><input name="price" type="number" inputmode="decimal" min="0" step="0.01" placeholder="From your price list"></label>
+    <p class="muted small" id="bookSuggest"></p>
+    <label class="field"><span>Notes</span><textarea name="notes" rows="2" placeholder="Gate code, water and power, anything they asked for"></textarea></label>
+    <button type="submit" class="savebig">Save booking</button>
+    <div id="bookActions"></div>
+    <button type="button" class="danger" id="delBook" data-act="deleteBooking" hidden>Delete this booking</button>
+  </form>
+</div>
+
+<div class="sheet" id="pasteSheet" hidden>
+  <div class="sheet-body">
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b>Paste bookings</b>
+      <span style="width:52px"></span>
+    </div>
+    <ol class="steps small muted" style="margin:10px 0">
+      <li>Open your booking desk and select the bookings you want, or select all.</li>
+      <li>Copy, then paste here.</li>
+      <li>Check what Home Base found, then add them.</li>
+    </ol>
+    <div id="pasteDesk"></div>
+    <label class="field"><span>Bookings</span><textarea id="pasteText" rows="7" placeholder="Paste here. One booking or many."></textarea></label>
+    <div class="btnrow"><button type="button" data-act="readPaste">Find bookings</button><button type="button" class="ghost" data-act="pasteFromClipboard" id="clipBtn" hidden>Paste from clipboard</button></div>
+    <div id="pasteResult"></div>
+  </div>
 </div>
 
 <div class="sheet" id="docSheet" hidden>
