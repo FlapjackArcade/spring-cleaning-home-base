@@ -296,3 +296,41 @@ button.wide,.sheet button.wide{width:100%;margin-top:10px}
 
 /* 1.5.1 */
 #copyBanner a{color:inherit;text-decoration:underline;font-weight:800}
+
+/* 1.6 checklist: packages, inside camera, dirt levels, sections */
+#carIn [data-part]{cursor:pointer}
+#carIn{touch-action:none;background:#cedce4}
+.ckstage .pc.off,.ckstage .off{opacity:.35}
+.ckpkg{margin-top:0}
+.sheet .ckviews .chip.on{background:var(--green2);color:#fff}
+.ckcards{display:grid;gap:6px;margin-top:10px}
+.seg.small button{min-height:34px;font-size:14px}
+.cklast:empty{display:none}
+.cklast{margin:10px 0 0;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line);text-align:left;animation:ckpop .22s ease}
+.cklasthead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cklast p{margin:6px 0 0}
+@keyframes ckpop{from{transform:translateY(4px);opacity:.4}to{transform:none;opacity:1}}
+.ckdirt{display:inline-flex;gap:4px;flex:0 0 auto}
+.sheet .ckdirt button{min-height:34px;min-width:34px;padding:0 8px!important;border-radius:9px!important;border:1px solid var(--line)!important;background:var(--field)!important;color:var(--ink)!important;font-weight:700!important;font-size:13px}
+.ckdirt.big{display:flex;margin-top:8px}.ckdirt.big button{flex:1;min-height:40px}
+.sheet .ckdirt button.on.light{background:#cfe9d8!important;border-color:#2ea85c!important;color:#14532d!important}
+.sheet .ckdirt button.on.med{background:#fde7b0!important;border-color:#c58b0d!important;color:#5c3d00!important}
+.sheet .ckdirt button.on.heavy{background:#f6c7b8!important;border-color:#c2410c!important;color:#6b1d06!important}
+.cknext{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:10px 12px;border-radius:14px;background:color-mix(in srgb,#2ea85c 10%,var(--card));border:1px solid color-mix(in srgb,#2ea85c 35%,var(--line))}
+.cknext div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sheet .cknext button{flex:0 0 auto;min-height:38px}
+.ckdk{font-size:11px;letter-spacing:1px}
+.cksecs{margin-top:14px;display:grid;gap:8px}
+.cksec{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:0 12px}
+.cksec.off{opacity:.55}
+.cksec summary{min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:600;cursor:pointer;list-style:none}
+.cksec summary::-webkit-details-marker{display:none}
+.cksec summary span:first-child::before{content:'▸';display:inline-block;margin-right:8px;color:var(--muted);transition:transform .15s ease}
+.cksec[open] summary span:first-child::before{transform:rotate(90deg)}
+.ckcount{font-size:13px;color:var(--muted);font-weight:600}
+.cktips{margin:0 0 8px;padding-left:18px;font-size:14px;color:var(--muted)}
+.cktips li{margin:3px 0}
+.ckrow2{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;border-top:1px solid var(--line)}
+.ckrow2.last{background:color-mix(in srgb,#f2b824 8%,transparent);margin:0 -12px;padding:0 12px}
+.ckrow2.off{opacity:.5}
+.sheet .ckname{display:flex;align-items:center;gap:8px;background:transparent!important;color:var(--ink)!important;border:0;padding:6px 0!important;font-weight:500!important;text-align:left;min-height:44px;flex:1;min-width:0}
