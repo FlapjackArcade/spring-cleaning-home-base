@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -187,8 +187,8 @@ function sortedJobs() { return [...S.jobs].sort((a, b) => b.date.localeCompare(a
 
 function renderHome() {
   const wk = jobsBetween(...weekRange()), mo = jobsBetween(...monthRange());
-  $('#hWeek').textContent = money(sum(wk, total)); $('#hWeekJobs').textContent = wk.length + (wk.length === 1 ? ' job' : ' jobs');
-  $('#hMonth').textContent = money(sum(mo, total)); $('#hMonthJobs').textContent = mo.length + (mo.length === 1 ? ' job' : ' jobs');
+  hello(); countUp($('#hWeek'), sum(wk, total)); $('#hWeekJobs').textContent = wk.length + (wk.length === 1 ? ' job' : ' jobs');
+  countUp($('#hMonth'), sum(mo, total)); $('#hMonthJobs').textContent = mo.length + (mo.length === 1 ? ' job' : ' jobs');
   const wr = weekRange(), mr = monthRange();
   if (expBetween(...wr).length) $('#hWeekJobs').textContent += ' · kept ' + moneyS(keptBetween(...wr));
   if (expBetween(...mr).length) $('#hMonthJobs').textContent += ' · kept ' + moneyS(keptBetween(...mr));
@@ -346,7 +346,7 @@ function render() {
   $('#viewName').textContent = { home: 'Home base', jobs: 'Jobs', clients: 'Clients', docs: 'Invoices and quotes', money: 'Money', stock: 'Stock and shopping', more: 'More' }[view];
   ({ home: renderHome, jobs: renderJobs, clients: renderClients, docs: renderDocs, money: renderMoney, stock: renderStock, more: renderMore })[view]();
 }
-function route() { const h = location.hash.slice(1); view = VIEWS.includes(h) ? h : 'home'; render(); window.scrollTo(0, 0); }
+function route() { const h = location.hash.slice(1); view = VIEWS.includes(h) ? h : 'home'; render(); window.scrollTo(0, 0); enterView(view); }
 
 /* ---------- job sheet ---------- */
 const F = () => $('#jobForm').elements;
@@ -422,6 +422,7 @@ function saveJob(e) {
   if (pb) { Object.assign(pb, { status: 'done', jobId: j.id, updatedAt: now() }); S.checks.forEach(ch => { if (ch.bookingId === pb.id && !ch.jobId) { ch.jobId = j.id; ch.updatedAt = now(); } }); pendingBooking = null; }
   persist(); closeSheet(); render();
   toast((old ? 'Job updated' : (pb ? 'Booking done. Job saved: ' : 'Job saved: ') + money(total(j))) + planNote);
+  if (!old) cheer(false);
   askPersist();
 }
 function deleteJob() {
@@ -443,8 +444,11 @@ function saveSaving(e) {
   const f = $('#saveForm').elements, amt = num(f.amount.value);
   if (!amt) { f.amount.focus(); return; }
   const s = { id: editingSave ? editingSave.id : uid(), createdAt: editingSave ? editingSave.createdAt : now(), updatedAt: now(), date: f.date.value || today(), amount: amt, note: f.note.value.trim() };
+  const mk = ymd(new Date()).slice(0, 7), goal = S.settings.goal || 0, hadGoal = goal && savedInMonth(mk) >= goal;
   if (editingSave) S.savings[S.savings.findIndex(x => x.id === s.id)] = s; else S.savings.push(s);
-  persist(); closeSheet(); render(); toast('Added ' + money(amt) + ' to savings');
+  persist(); closeSheet(); render();
+  if (goal && !hadGoal && savedInMonth(mk) >= goal) { toast('You hit your savings goal for ' + new Date().toLocaleDateString('en-US', { month: 'long' }) + '!'); cheer(true); }
+  else toast('Added ' + money(amt) + ' to savings');
 }
 function deleteSaving() {
   const s = editingSave; if (!s) return;
@@ -945,6 +949,7 @@ function partRow(ch, id) {
     (on && s !== 'green' && stepOf(id, d) ? `<p class="ckrowstep"><b>${esc((d ? HBCar.DIRT[d].name : 'Medium'))}:</b> ${esc(stepOf(id, d).text)}</p>` : '');
 }
 function renderCheck() {
+  ckWatch(curCheck, true);
   const ch = curCheck; if (!ch) return;
   const c = checkCounts(ch), vs = viewStates(ch);
   $('#checkTitle').textContent = ch.client ? firstName(ch.client) + "'s car" : 'Car checklist';
@@ -985,7 +990,7 @@ function storeCheck(ch = curCheck) {
   if (!ch) return;
   ch.updatedAt = now();
   if (ch.fresh) { delete ch.fresh; S.checks.push(ch); }
-  applyUsage(ch);
+  applyUsage(ch); ckWatch(ch);
   persist(); clearTimeout(storeCheck.t); storeCheck.t = setTimeout(render, 400);
 }
 function tapPart(id) {
@@ -1659,6 +1664,86 @@ function useBlock(ch) {
     : '<p class="muted small">Nothing counted yet. It adds up as parts turn green.</p>');
 }
 
+/* ---------- 1.8 motion and fun ---------- */
+function moving() {
+  try { return !!(window.requestAnimationFrame && window.matchMedia && matchMedia('(prefers-reduced-motion: no-preference)').matches); } catch (e) { return false; }
+}
+function countUp(el, v) {
+  const from = el._v === undefined ? 0 : el._v; el._v = v;
+  if (el._raf) cancelAnimationFrame(el._raf);
+  if (!moving() || from === v || document.hidden) { el.textContent = money(v); el.classList.remove('counting'); return; }
+  const t0 = performance.now(), d = 800; el.classList.add('counting');
+  const step = t => {
+    const k = Math.min(1, (t - t0) / d), e = 1 - Math.pow(1 - k, 3);
+    if (k < 1) { el.textContent = money(Math.round(from + (v - from) * e)); el._raf = requestAnimationFrame(step); }
+    else { el.textContent = money(v); el._raf = 0; el.classList.remove('counting'); }
+  };
+  el._raf = requestAnimationFrame(step);
+}
+function hello() {
+  const n = new Date(), h = n.getHours();
+  $('#hHello').textContent = h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  $('#hDate').textContent = n.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+}
+const CONF = ['#f2a37b', '#f7d77a', '#7fd19a', '#2b5a40', '#fff4e6', '#ef8f62'];
+function burst(x, y, n = 36, spread = 1) {
+  if (!moving()) return;
+  const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
+  box.style.transform = `translate(${x}px,${y}px)`;
+  for (let i = 0; i < n; i++) {
+    const p = document.createElement('i'), a = Math.random() * Math.PI - Math.PI, dist = (90 + Math.random() * 170) * spread;
+    p.style.cssText = `--c:${CONF[i % CONF.length]};--x:${Math.round(Math.cos(a) * dist)}px;--y:${Math.round(Math.sin(a) * dist * .9 - 40)}px;--r:${Math.round(Math.random() * 900 - 450)}deg;--t:${(1.1 + Math.random() * .6).toFixed(2)}s`;
+    if (i % 3 === 0) { p.style.width = '7px'; p.style.height = '7px'; p.style.borderRadius = '50%'; }
+    box.appendChild(p);
+  }
+  document.body.appendChild(box); setTimeout(() => box.remove(), 2000);
+}
+function cheer(big) {
+  const w = window.innerWidth || 375, h = window.innerHeight || 700;
+  if (big) { burst(w * .25, h * .45, 34); setTimeout(() => burst(w * .75, h * .4, 34), 160); }
+  else burst(w / 2, h - 170, 28, .8);
+}
+/* checklist: cheer once when the last part turns green */
+const ckDone = new WeakMap();
+function ckWatch(ch, seedOnly) {
+  if (!ch) return; const c = checkCounts(ch), all = !!c.all && c.green === c.all;
+  if (seedOnly) { if (!ckDone.has(ch)) ckDone.set(ch, all); return; }
+  const was = ckDone.get(ch); ckDone.set(ch, all);
+  if (all && was === false) cheer(true);
+}
+/* swipe a sheet down by its header to close it */
+function sheetSwipe() {
+  let st = null;
+  document.addEventListener('touchstart', e => {
+    const head = e.target.closest && e.target.closest('.sheet-head'); if (!head || e.touches.length !== 1 || e.target.closest('button,a,input,select,textarea')) return;
+    const body = head.closest('.sheet-body'); if (!body || body.scrollTop > 2) return;
+    st = { y: e.touches[0].clientY, x: e.touches[0].clientX, body, head, dy: 0, t: Date.now() };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!st) return; const dy = e.touches[0].clientY - st.y, dx = e.touches[0].clientX - st.x;
+    if (st.dy === 0 && Math.abs(dx) > Math.abs(dy)) { st = null; return; }
+    st.dy = Math.max(0, dy); st.body.classList.add('drag'); st.body.style.transform = `translateY(${st.dy}px)`;
+  }, { passive: true });
+  const end = () => {
+    if (!st) return; const { body, head, dy, t } = st; st = null; body.classList.remove('drag');
+    const fast = dy > 50 && dy / Math.max(1, Date.now() - t) > .6;
+    if (dy > 110 || fast) {
+      const btn = head.querySelector('[data-act="closeSheet"],[data-act="closeCheck"]:not([hidden])');
+      body.style.transform = ''; if (btn) btn.click();
+    } else { body.classList.add('snap'); body.style.transform = ''; setTimeout(() => body.classList.remove('snap'), 260); }
+  };
+  document.addEventListener('touchend', end); document.addEventListener('touchcancel', end);
+}
+let lastTab = '';
+function enterView(v) {
+  const el = $('#v-' + v); if (!el || lastTab === v) { lastTab = v; return; }
+  const a = VIEWS.indexOf(lastTab), b = VIEWS.indexOf(v); lastTab = v;
+  if (!moving()) return;
+  el.style.setProperty('--dx', a < 0 ? '0px' : (b > a ? '18px' : '-18px'));
+  el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter');
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('enter'), 1300);
+}
+
 /* ---------- events ---------- */
 document.addEventListener('toggle', e => {
   const d = e.target; if (!d.matches || !d.matches('#ckSecs details')) return;
@@ -1840,6 +1925,8 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
   if (!saved || saved.v !== 6) persist();
   const top = $('.top'), setTop = () => document.documentElement.style.setProperty('--toph', top.offsetHeight + 'px');
   setTop(); if ('ResizeObserver' in window) new ResizeObserver(setTop).observe(top);
+  sheetSwipe();
+  $('.tabs').addEventListener('click', e => { const a = e.target.closest('a[data-v]'); if (a && a.dataset.v === view) { e.preventDefault(); window.scrollTo({ top: 0, behavior: moving() ? 'smooth' : 'auto' }); } });
   net(); route();
   if (inFrame) $('#previewBanner').hidden = false;
   /* A copy opened from a GitHub preview link stays frozen at that version, so point to the live app. */
