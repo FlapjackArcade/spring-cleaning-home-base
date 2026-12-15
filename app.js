@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -306,8 +306,8 @@ function openJob(j, forClient) {
   const f = F();
   $('#serviceSel').innerHTML = S.settings.services.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('') +
     (j && j.serviceId && !S.settings.services.some(s => s.id === j.serviceId) ? `<option value="${esc(j.serviceId)}">${esc(j.serviceName || 'Old service')}</option>` : '');
-  const names = [...new Set(S.jobs.map(x => x.client).filter(Boolean))].sort();
-  $('#clientList').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
+  const names = [...new Set([...S.clients.map(x => x.name), ...S.jobs.map(x => x.client)].filter(Boolean))].sort();
+  $('#jobClientList').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
   f.date.value = j ? j.date : today();
   f.client.value = j ? (clientById(j.clientId) || {}).name || j.client || '' : forClient ? forClient.name : '';
   f.vehicle.value = j ? j.vehicle || '' : forClient && forClient.vehicles.length === 1 ? forClient.vehicles[0].desc : '';
