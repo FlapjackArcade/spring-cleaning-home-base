@@ -63,12 +63,104 @@
   const PKG = {
     full: { name: 'Full detail', parts: ORDER },
     refresh: { name: 'Interior refresh', parts: ['prep', 'dash', 'console', 'door_panels', 'seats_f', 'seats_r', 'carpet', 'mats', 'cargo', 'jambs', 'glass_in', 'final'] },
-    maint: { name: 'Maintenance', parts: ['prep', 'dash', 'console', 'door_panels', 'seats_f', 'seats_r', 'carpet', 'mats', 'cargo', 'jambs', 'glass_in', 'final'] }
+    maint: { name: 'Maintenance', parts: ORDER.filter(p => p !== 'headliner') }
   };
   const DIRT = {
     light: { name: 'Light', hint: 'A quick pass: vacuum or one wipe.' },
     med: { name: 'Medium', hint: 'Spray, brush, wipe.' },
     heavy: { name: 'Heavy', hint: 'Pre-treat, let it soak, agitate, then extract or go again.' }
+  };
+  /* ---------- steps for each part at each dirt level ----------
+     Each level is [what to do, what it uses, what would make it easier]. The keys match the supply list in the app. */
+  const L = (text, uses, better) => ({ text, uses: uses || [], better: better || [] });
+  const paint = note => ({
+    light: L('Rinseless wash: soak a plush towel, one pass per panel, flip to a clean side, then dry.' + (note ? ' ' + note : ''), ['soap', 'towels', 'dryer']),
+    med: L('Rinse or pre-soak, two-bucket wash top down with a clean mitt, dry, then a spray sealant.' + (note ? ' ' + note : ''), ['soap', 'buckets', 'mitt', 'dryer', 'sealant'], ['pressure']),
+    heavy: L('Pre-soak and let it dwell, two-bucket wash, iron remover then clay where it feels rough, rinse, dry, sealant.' + (note ? ' ' + note : ''), ['soap', 'buckets', 'mitt', 'dryer', 'iron', 'clay', 'sealant'], ['pressure'])
+  });
+  const glassOut = {
+    light: L('Glass cleaner on one towel, buff dry with a second.', ['glass', 'towels']),
+    med: L('Clean both directions with two towels. Roll the window down an inch for the top edge.', ['glass', 'towels']),
+    heavy: L('Clean twice. Water spots or film: clay the glass, then clean and buff again.', ['glass', 'towels', 'clay'])
+  };
+  const wheel = {
+    light: L('Rinse, wheel cleaner, quick brush of the face, rinse.', ['wheel', 'wheelbrush']),
+    med: L('Wheel cleaner on the face and barrel, brush both, tire cleaner on the tire, scrub, rinse.', ['wheel', 'tire', 'wheelbrush'], ['drill']),
+    heavy: L('Wheel cleaner and let it dwell, brush face, barrel and lug nuts, iron remover on brake dust, scrub the tire until the foam runs white, rinse.', ['wheel', 'tire', 'iron', 'wheelbrush'], ['drill', 'pressure'])
+  };
+  const seat = {
+    light: L('Vacuum, then mist fabric cleaner on a towel and wipe. Leather: wipe with leather cleaner.', ['vac', 'fabric', 'towels']),
+    med: L('Spray fabric cleaner, agitate with a brush, blot with a towel, vacuum when dry. Leather: cleaner on a soft brush, wipe, then conditioner.', ['vac', 'fabric', 'brushes', 'towels'], ['extractor']),
+    heavy: L('Spot remover on stains, fabric cleaner, let it soak, scrub, then extract. No extractor: blot hard with damp towels and vacuum.', ['vac', 'stain', 'fabric', 'brushes', 'towels'], ['extractor', 'steamer'])
+  };
+  const STEPS = {
+    prep: {
+      light: L('Trash out, mats out, quick vacuum of the seats and floor.', ['vac']),
+      med: L('Trash and mats out, brush the seams, vacuum everything top to bottom, crevice tool in the seat tracks.', ['vac', 'brushes'], ['air']),
+      heavy: L('Bag trash and personal items, mats out, brush or blow out every seam, vacuum twice, pull pet hair with a rubber brush.', ['vac', 'brushes'], ['air'])
+    },
+    headliner: {
+      light: L('Dry microfiber pass to pick up dust.', ['towels']),
+      med: L('Mist fabric cleaner on a towel, wipe in one direction, blot dry.', ['fabric', 'towels']),
+      heavy: L('Fabric cleaner on a soft brush, gently work the spot, blot with a clean towel. Never soak it, or it can sag.', ['fabric', 'brushes', 'towels'])
+    },
+    dash: {
+      light: L('Dust with a dry microfiber, then a quick wipe with interior cleaner on the towel.', ['apc', 'towels']),
+      med: L('Interior cleaner on the towel, brush the vents, seams and buttons, wipe, then protectant.', ['apc', 'brushes', 'towels', 'protect'], ['air']),
+      heavy: L('Spray interior cleaner, agitate with a detail brush, let it sit a minute, wipe, wipe again, then protectant. Screens get a dry towel only.', ['apc', 'brushes', 'towels', 'protect'], ['steamer', 'air'])
+    },
+    console: {
+      light: L('Wipe the console and cup holders with interior cleaner.', ['apc', 'towels']),
+      med: L('Brush the cup holders and seams with interior cleaner, wipe, swab the tight spots.', ['apc', 'brushes', 'towels']),
+      heavy: L('Soak the cup holders with interior cleaner, scrub with a detail brush, wipe out, repeat on sticky spots, then protectant.', ['apc', 'brushes', 'towels', 'protect'], ['steamer'])
+    },
+    door_panels: {
+      light: L('Wipe the panels and handles with interior cleaner on the towel.', ['apc', 'towels']),
+      med: L('Interior cleaner, brush the pockets, switches and handle cups, wipe, then protectant.', ['apc', 'brushes', 'towels', 'protect']),
+      heavy: L('Spray and let it sit, scrub scuffs and the pockets with a brush, wipe, repeat on scuffs, protectant. Cloth inserts: fabric cleaner and blot.', ['apc', 'fabric', 'brushes', 'towels', 'protect'], ['steamer'])
+    },
+    seats_f: seat, seats_r: seat,
+    carpet: {
+      light: L('Vacuum, with the crevice tool along the edges and under the seats.', ['vac']),
+      med: L('Spray fabric cleaner, scrub with a stiff brush, vacuum when it dries.', ['vac', 'fabric', 'brushes'], ['drill']),
+      heavy: L('Spot remover on stains, fabric cleaner, let it soak, scrub with a stiff or drill brush, extract, then leave windows cracked so it dries.', ['vac', 'stain', 'fabric', 'brushes', 'towels'], ['extractor', 'drill'])
+    },
+    mats: {
+      light: L('Shake out and vacuum. Rubber mats: quick wipe.', ['vac']),
+      med: L('Out of the car: fabric cleaner (rubber gets interior cleaner), scrub, rinse or wipe, hang to dry.', ['vac', 'fabric', 'brushes'], ['drill']),
+      heavy: L('Spot remover, fabric cleaner, scrub hard, extract or rinse, hang to dry before they go back in.', ['vac', 'stain', 'fabric', 'brushes'], ['extractor', 'drill', 'pressure'])
+    },
+    cargo: {
+      light: L('Vacuum the trunk floor and sides.', ['vac']),
+      med: L('Vacuum, spot treat with fabric cleaner, wipe the plastic trim with interior cleaner.', ['vac', 'fabric', 'apc', 'towels']),
+      heavy: L('Vacuum twice, spot remover and fabric cleaner, scrub, extract, wipe the trim.', ['vac', 'stain', 'fabric', 'apc', 'brushes', 'towels'], ['extractor'])
+    },
+    jambs: {
+      light: L('Wipe the jambs and sills with interior cleaner.', ['apc', 'towels']),
+      med: L('Spray interior cleaner, brush the hinges and seals, wipe.', ['apc', 'brushes', 'towels']),
+      heavy: L('Spray and let it sit, brush the hinges and seals, wipe, repeat where it is greasy.', ['apc', 'brushes', 'towels'], ['steamer'])
+    },
+    glass_in: {
+      light: L('Glass cleaner on the towel, buff dry.', ['glass', 'towels']),
+      med: L('Clean with one towel, buff with a second. Do the top edge with the window down an inch.', ['glass', 'towels']),
+      heavy: L('Clean twice with fresh towels. The film from the dash takes two passes.', ['glass', 'towels'])
+    },
+    final: {
+      light: L('Wipe any drips, quick last look.', ['towels']),
+      med: L('Open the doors, wipe drips in the jambs, dress the tires, last look in good light.', ['towels', 'dressing']),
+      heavy: L('Wipe drips, dress the tires, odor eliminator if it still smells, last look and after photos.', ['towels', 'dressing', 'odor'])
+    },
+    wheel_df: wheel, wheel_dr: wheel, wheel_pf: wheel, wheel_pr: wheel,
+    windshield: glassOut, rear_glass: glassOut, d_glass: glassOut, p_glass: glassOut,
+    roof: paint('Use a step stool so you reach the middle.'),
+    hood: paint('Let a hot hood cool before you wash it.'),
+    bumper_f: paint('Soak bugs on the bumper and grille first.'),
+    trunk: paint('Wipe out the gutters around the lid.'),
+    bumper_r: paint('Lower bumper is the dirtiest, so it gets a fresh mitt.'),
+    d_fender: paint('Get the edge of the wheel arch.'), p_fender: paint('Get the edge of the wheel arch.'),
+    d_door_f: paint(''), p_door_f: paint(''),
+    d_door_r: paint(''), p_door_r: paint(''),
+    d_quarter: paint('Rocker panels last, with a separate mitt.'), p_quarter: paint('Rocker panels last, with a separate mitt.')
   };
   /* which camera shows a part best */
   const VIEW_OF = {
@@ -392,5 +484,5 @@
   const attachInside = (svg, get) => attachView(svg, get, { draw: drawInside, init: [0, -14], kx: -0.32, ky: 0.28, pmin: -72, pmax: 70, home: 'front',
     views: { front: [0, -14], driver: [-90, -10], passenger: [90, -10], back: [180, -14], floor: [0, -62], up: [-10, 64], console: [0, -48], seats: [-40, -42], cargo: [180, -4] } });
 
-  window.HBCar = { PARTS, LABEL, SECTIONS, ORDER, PKG, DIRT, viewFor, draw3D, drawInside, drawFlat, drawCabin, attach3D, attachInside };
+  window.HBCar = { PARTS, LABEL, SECTIONS, ORDER, PKG, DIRT, STEPS, viewFor, draw3D, drawInside, drawFlat, drawCabin, attach3D, attachInside };
 })();

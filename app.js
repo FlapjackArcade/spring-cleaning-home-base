@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -20,7 +20,7 @@ const now = () => new Date().toISOString();
 
 function freshState() {
   return {
-    v: 6, jobs: [], savings: [], clients: [], docs: [], bookings: [], expenses: [], checks: [],
+    v: 6, jobs: [], savings: [], clients: [], docs: [], bookings: [], expenses: [], checks: [], supplies: [],
     settings: {
       goal: 500, weekStart: 1, lastBackup: null, remindDays: 3, nextInvoice: 1001, nextQuote: 1001, biz: { ...BIZ_DEFAULT },
       services: DEFAULT_SERVICES.map(([name, a, b, c]) => ({ id: uid(), name, prices: { sedan: a, two: b, three: c } })),
@@ -95,7 +95,7 @@ const svcName = id => (S.settings.services.find(s => s.id === id) || {}).name ||
 const jobService = j => j.serviceName || svcName(j.serviceId) || 'Job';
 
 let S = null, view = 'home', period = 'week', editingJob = null, editingSave = null, editingClient = null;
-const VIEWS = ['home', 'jobs', 'clients', 'docs', 'money', 'more'];
+const VIEWS = ['home', 'jobs', 'clients', 'docs', 'money', 'stock', 'more'];
 
 /* ---------- clients ---------- */
 const norm = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -116,7 +116,7 @@ function ensureClient(name, vehicle, size) {
 }
 /* Version 1.0 kept only a client name on each job. Build the client list from those names, keeping every job as it was. */
 function migrate(st) {
-  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= []; st.bookings ||= []; st.expenses ||= []; st.checks ||= [];
+  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= []; st.bookings ||= []; st.expenses ||= []; st.checks ||= []; st.supplies ||= [];
   if (st.settings.remindDays == null) st.settings.remindDays = 3;
   st.settings.biz = { ...BIZ_DEFAULT, ...(st.settings.biz || {}) };
   st.settings.nextInvoice ||= 1001; st.settings.nextQuote ||= 1001;
@@ -195,6 +195,7 @@ function renderHome() {
   $('#saveCard').innerHTML = savingsSummary();
   renderUnpaidCard();
   renderUpCard();
+  renderSupCard();
   const due = dueClients();
   $('#dueCard').hidden = !due.length;
   if (due.length) $('#dueCard').innerHTML = `<h3 style="margin:0">Repeat clients due</h3><p class="muted small" style="margin:2px 0 0">Text them a reminder, book them, or skip this visit.</p><div class="duelist">${due.slice(0, 5).map(([c, st]) => dueRow(c, st)).join('')}</div>${due.length > 5 ? `<p class="small" style="margin:10px 0 0"><a href="#clients">${due.length - 5} more on Clients</a></p>` : ''}`;
@@ -333,7 +334,7 @@ function renderMore() {
 }
 async function storageInfo() {
   const n = (k, a, b) => k + ' ' + (k === 1 ? a : b);
-  let t = `${n(S.jobs.length, 'job', 'jobs')}, ${n(S.bookings.length, 'booking', 'bookings')}, ${n(S.clients.length, 'client', 'clients')}, ${n(S.docs.length, 'invoice or quote', 'invoices and quotes')}, ${n(S.expenses.length, 'expense', 'expenses')}, ${n(S.checks.length, 'car checklist', 'car checklists')} and ${n(S.savings.length, 'savings entry', 'savings entries')}, saved on this phone only.`;
+  let t = `${n(S.jobs.length, 'job', 'jobs')}, ${n(S.bookings.length, 'booking', 'bookings')}, ${n(S.clients.length, 'client', 'clients')}, ${n(S.docs.length, 'invoice or quote', 'invoices and quotes')}, ${n(S.expenses.length, 'expense', 'expenses')}, ${n(S.checks.length, 'car checklist', 'car checklists')}, ${n(S.supplies.length, 'supply', 'supplies')} and ${n(S.savings.length, 'savings entry', 'savings entries')}, saved on this phone only.`;
   try { if (navigator.storage && navigator.storage.persisted && await navigator.storage.persisted()) t += ' The phone has marked this storage as kept.'; } catch (e) {}
   $('#storageInfo').textContent = t;
 }
@@ -342,8 +343,8 @@ function render() {
   document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== 'v-' + view);
   document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.v === view));
   const dn = dueClients().length, dot = $('#clientDot'); dot.hidden = !dn; dot.textContent = dn;
-  $('#viewName').textContent = { home: 'Home base', jobs: 'Jobs', clients: 'Clients', docs: 'Invoices and quotes', money: 'Money', more: 'More' }[view];
-  ({ home: renderHome, jobs: renderJobs, clients: renderClients, docs: renderDocs, money: renderMoney, more: renderMore })[view]();
+  $('#viewName').textContent = { home: 'Home base', jobs: 'Jobs', clients: 'Clients', docs: 'Invoices and quotes', money: 'Money', stock: 'Stock and shopping', more: 'More' }[view];
+  ({ home: renderHome, jobs: renderJobs, clients: renderClients, docs: renderDocs, money: renderMoney, stock: renderStock, more: renderMore })[view]();
 }
 function route() { const h = location.hash.slice(1); view = VIEWS.includes(h) ? h : 'home'; render(); window.scrollTo(0, 0); }
 
@@ -883,7 +884,7 @@ function renderUpCard() {
   if (card.hidden) return;
   const todays = list.filter(b => b.date === t), show = (todays.length ? todays : list).slice(0, 3);
   const head = todays.length ? `Today · ${todays.length} ${todays.length === 1 ? 'booking' : 'bookings'}` : list.length ? 'Next booking' : 'Bookings to wrap up';
-  const ckRow = b => { const ch = checkForBooking(b), cc = ch && checkCounts(ch); return `<div class="duerow">${bookingRow(b)}<div class="mini"><button type="button" class="ckmini" data-act="openCheck" data-bid="${esc(b.id)}">${ckDots(ch)}${cc && cc.any ? 'Car checklist · ' + esc(cc.short) : 'Start the car checklist'}</button></div></div>`; };
+  const ckRow = b => { const ch = checkForBooking(b), cc = ch && checkCounts(ch); return `<div class="duerow">${bookingRow(b)}<div class="mini"><button type="button" class="ckmini" data-act="openCheck" data-bid="${esc(b.id)}">${ckDots(ch)}${cc && cc.any ? 'Car checklist · ' + esc(cc.short) : 'Start the car checklist'}</button></div>${bookingWarnShort(b)}</div>`; };
   card.innerHTML = `<h3 style="margin:0">${esc(head)}</h3><div class="duelist">${show.map(b => (todays.length ? ckRow(b) : `<div class="muted small" style="margin:2px 2px -4px">${esc(dayLabel(b.date))}</div>` + bookingRow(b))).join('')}</div>` +
     (late.length ? `<p class="small" style="margin:10px 0 0"><a href="#jobs" data-act="showUp">${late.length} past ${late.length === 1 ? 'booking isn\'t' : 'bookings aren\'t'} marked done yet</a></p>` : '');
 }
@@ -940,7 +941,8 @@ function openCheck(src, back) {
 function partRow(ch, id) {
   const s = ch.parts[id], d = ch.dirt[id], on = inPkg(ch, id);
   return `<div class="ckrow2${on ? '' : ' off'}${lastPart === id ? ' last' : ''}"><button type="button" class="ckname" data-part="${id}"><i class="ckdot ${s || ''}"></i><span>${esc(HBCar.LABEL[id])}</span></button>` +
-    (on ? `<span class="ckdirt" role="group" aria-label="How dirty">${DIRT_KEYS.map(k => `<button type="button" class="${d === k ? 'on ' + k : ''}" data-dirt="${k}" data-dpart="${id}" aria-pressed="${d === k}">${HBCar.DIRT[k].name[0]}</button>`).join('')}</span>` : '<span class="muted small">Not in package</span>') + '</div>';
+    (on ? `<span class="ckdirt" role="group" aria-label="How dirty">${DIRT_KEYS.map(k => `<button type="button" class="${d === k ? 'on ' + k : ''}" data-dirt="${k}" data-dpart="${id}" aria-pressed="${d === k}">${HBCar.DIRT[k].name[0]}</button>`).join('')}</span>` : '<span class="muted small">Not in package</span>') + '</div>' +
+    (on && s !== 'green' && stepOf(id, d) ? `<p class="ckrowstep"><b>${esc((d ? HBCar.DIRT[d].name : 'Medium'))}:</b> ${esc(stepOf(id, d).text)}</p>` : '');
 }
 function renderCheck() {
   const ch = curCheck; if (!ch) return;
@@ -964,7 +966,7 @@ function renderCheck() {
     const st = ch.parts[lastPart], d = ch.dirt[lastPart];
     $('#ckLast').innerHTML = `<div class="cklasthead"><b>${esc(HBCar.LABEL[lastPart])}</b><span class="ckstate ${st || 'none'}">${stateWord(st)}</span></div>
       <div class="ckdirt big" role="group" aria-label="How dirty was it">${DIRT_KEYS.map(k => `<button type="button" class="${d === k ? 'on ' + k : ''}" data-dirt="${k}" data-dpart="${lastPart}" aria-pressed="${d === k}">${HBCar.DIRT[k].name}</button>`).join('')}</div>
-      <p class="muted small">${d ? esc(HBCar.DIRT[d].hint) : 'How dirty was it? This will help work out how much product a car takes.'}</p>`;
+      ${stepHtml(lastPart, d || 'med', (d ? HBCar.DIRT[d].name : 'Medium') + ' steps')}${d ? '' : '<p class="muted small">How dirty is it? Pick a level for the right steps, and it counts the product you use.</p>'}`;
   } else $('#ckLast').innerHTML = '';
   // what to do next, in your order
   const np = nextPart(ch), ns = np && sectionOf(np);
@@ -977,10 +979,13 @@ function renderCheck() {
     return `<details class="cksec${pk.length ? '' : ' off'}" data-sec="${s.id}"${ckOpen.has(s.id) ? ' open' : ''}><summary><span>${esc(s.name)}</span>${tag}</summary>
       <ul class="cktips">${s.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>${s.parts.map(p => partRow(ch, p)).join('')}</details>`;
   }).join('');
+  $('#ckUse').innerHTML = useBlock(ch);
 }
-function storeCheck() {
-  const ch = curCheck; ch.updatedAt = now();
+function storeCheck(ch = curCheck) {
+  if (!ch) return;
+  ch.updatedAt = now();
   if (ch.fresh) { delete ch.fresh; S.checks.push(ch); }
+  applyUsage(ch);
   persist(); clearTimeout(storeCheck.t); storeCheck.t = setTimeout(render, 400);
 }
 function tapPart(id) {
@@ -1012,7 +1017,7 @@ function setAllParts(val) {
   const ch = curCheck, before = { ...ch.parts };
   ch.parts = val ? Object.fromEntries(pkgParts(ch).map(p => [p, val])) : {};
   lastPart = ''; storeCheck(); renderCheck();
-  toast(val ? 'Every part marked done' : 'Checklist cleared', 'Undo', () => { ch.parts = before; storeCheck(); if (curCheck === ch && !$('#checkSheet').hidden) renderCheck(); render(); });
+  toast(val ? 'Every part marked done' : 'Checklist cleared', 'Undo', () => { ch.parts = before; storeCheck(ch); if (curCheck === ch && !$('#checkSheet').hidden) renderCheck(); render(); });
 }
 function closeCheck() {
   const back = checkBack; curCheck = null; checkBack = null;
@@ -1058,7 +1063,7 @@ function openBooking(b, opts = {}) {
     if (b.status === 'booked') acts.push(`<button type="button" class="peach" data-act="bookingDone">Done: log the job</button>`, `<button type="button" class="ghost" data-act="bookingQuote">Make a quote</button>`, `<button type="button" class="ghost" data-act="cancelBooking">Client cancelled</button>`);
     else if (b.status === 'done' && b.jobId && S.jobs.some(j => j.id === b.jobId)) acts.push(`<button type="button" class="ghost" data-act="bookingJob">Open the job</button>`);
     else acts.push(`<button type="button" class="ghost" data-act="rebook">Put back on the schedule</button>`);
-    $('#bookActions').innerHTML = `<div class="docacts">${acts.join('')}</div>`;
+    $('#bookActions').innerHTML = (b.status === 'booked' ? planBlock(b) : '') + `<div class="docacts">${acts.join('')}</div>`;
   } else { $('#bookTop').innerHTML = ''; $('#bookActions').innerHTML = ''; }
   refreshBookSheet();
   openSheet('#bookSheet');
@@ -1350,7 +1355,9 @@ async function importFile(file) {
   const [checks, ak] = mergeList(S.checks || [], (data.checks || []).filter(cleanCheck).map(x => ({ ...x, pkg: HBCar.PKG[x.pkg] ? x.pkg : 'full',
     parts: Object.fromEntries(Object.entries(x.parts).filter(([k, v]) => HBCar.LABEL[k] && (v === 'gold' || v === 'green'))),
     dirt: Object.fromEntries(Object.entries(x.dirt && typeof x.dirt === 'object' && !Array.isArray(x.dirt) ? x.dirt : {}).filter(([k, v]) => HBCar.LABEL[k] && DIRT_KEYS.includes(v))) })));
-  S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; S.expenses = expenses; S.checks = checks; migrate(S); fixNumbers();
+  const [supplies] = mergeList(S.supplies || [], (data.supplies || []).map(cleanSupply).filter(Boolean));
+  checks.forEach(c => { c.used = Object.fromEntries(Object.entries(c.used && typeof c.used === 'object' && !Array.isArray(c.used) ? c.used : {}).filter(([k, v]) => typeof v === 'number' && Number.isFinite(v) && v > 0)); });
+  S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; S.expenses = expenses; S.checks = checks; S.supplies = supplies; migrate(S); fixNumbers();
   if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, remindDays: Number.isFinite(Number(st.remindDays)) && st.remindDays !== null ? Number(st.remindDays) : S.settings.remindDays, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
   persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'}, ${ax} ${ax === 1 ? 'expense' : 'expenses'}${ak ? ', ' : ' and '}${as} savings ${as === 1 ? 'entry' : 'entries'}${ak ? ` and ${ak} car ${ak === 1 ? 'checklist' : 'checklists'}` : ''}.`);
 }
@@ -1369,14 +1376,302 @@ function onPriceInput(e) {
   persist();
 }
 
+/* ---------- stock: supplies, shopping list, upgrades and product use ---------- */
+/* A supply is { id, key, name, kind: 'chem' | 'tool' | 'towel', unit: 'oz' | 'count', have, size, low, own, on: [surface], per, createdAt, updatedAt }.
+   key links it to the catalog below, and then the checklist steps decide where it gets used. A supply with no key uses the surfaces in on.
+   own false means it's on the shopping list. per is how much one area takes at medium dirt; light is half, heavy is double. */
+const KINDS = { chem: 'Chemicals', tool: 'Tools and gear', towel: 'Towels and pads' };
+const SURF = { plastic: 'Plastic and trim', fabric: 'Seats, carpet and cloth', glass: 'Glass', wheels: 'Wheels and tires', paint: 'Paint', finish: 'Last look' };
+const SURF_OF = {};
+[['plastic', ['dash', 'console', 'door_panels', 'jambs']], ['fabric', ['seats_f', 'seats_r', 'carpet', 'mats', 'headliner', 'cargo']],
+ ['glass', ['glass_in', 'windshield', 'd_glass', 'p_glass', 'rear_glass']], ['wheels', ['wheel_df', 'wheel_pf', 'wheel_pr', 'wheel_dr']], ['finish', ['final']]]
+  .forEach(([s, ps]) => ps.forEach(p => { SURF_OF[p] = s; }));
+HBCar.PARTS.forEach(p => { if (!SURF_OF[p.id] && p.area === 'outside') SURF_OF[p.id] = 'paint'; });
+const DIRT_X = { light: 0.5, med: 1, heavy: 2 };
+const PKG_TIME = { full: 'Up to 6 hours inside, plus the outside', refresh: 'About 2 hours, vacuum and wipe', maint: 'About 2 hours inside, plus the outside wash' };
+/* Everything the steps use, in the order to buy it. Amounts are starting guesses for one area at medium dirt. */
+const CATALOG = [
+  // [key, name, kind, unit, size, low, per, why]
+  ['vac', 'Vacuum', 'tool', 'count', 0, 0, 0, ''],
+  ['towels', 'Microfiber towels, color-coded by job', 'towel', 'count', 0, 0, 0, 'Separate colors for glass, interior, paint and wheels, so nothing greasy ends up on glass.'],
+  ['brushes', 'Brushes and agitators (soft detail and stiff)', 'tool', 'count', 0, 0, 0, ''],
+  ['sprayers', 'Spray bottles', 'tool', 'count', 0, 0, 0, ''],
+  ['apc', 'Interior cleaner (all-purpose)', 'chem', 'oz', 32, 8, 1.5, 'Dash, console, doors, jambs and trim.'],
+  ['fabric', 'Fabric and carpet cleaner', 'chem', 'oz', 32, 8, 2, 'Seats, carpet, mats and the headliner.'],
+  ['glass', 'Glass cleaner, ammonia free', 'chem', 'oz', 32, 8, 1, 'Safe on tint.'],
+  ['protect', 'Interior protectant, non-greasy with UV', 'chem', 'oz', 16, 4, 0.5, 'The finishing wipe on dash and doors. Keeps the Arizona sun off the plastic.'],
+  ['stain', 'Stain and spot remover (enzyme)', 'chem', 'oz', 16, 4, 0.5, 'Food, drinks and pet messes on heavy jobs.'],
+  ['soap', 'Car shampoo or rinseless wash', 'chem', 'oz', 32, 8, 0.3, 'Rinseless works with no hose at the client.'],
+  ['buckets', 'Two buckets with grit guards', 'tool', 'count', 0, 0, 0, 'One soap, one rinse, so grit doesn\'t go back on the paint.'],
+  ['mitt', 'Wash mitts', 'towel', 'count', 0, 0, 0, ''],
+  ['dryer', 'Big plush drying towel', 'towel', 'count', 0, 0, 0, ''],
+  ['wheel', 'Wheel cleaner', 'chem', 'oz', 32, 8, 2, ''],
+  ['tire', 'Tire cleaner', 'chem', 'oz', 32, 8, 1, ''],
+  ['wheelbrush', 'Wheel and tire brushes', 'tool', 'count', 0, 0, 0, 'Their own brushes, never used on paint.'],
+  ['dressing', 'Tire dressing, water based', 'chem', 'oz', 16, 4, 0.5, 'Water based doesn\'t sling onto the paint.'],
+  ['sealant', 'Spray sealant', 'chem', 'oz', 16, 4, 0.3, 'Quick protection after the wash.'],
+  ['odor', 'Odor eliminator', 'chem', 'oz', 16, 4, 0.5, ''],
+  ['iron', 'Iron remover', 'chem', 'oz', 16, 4, 0.5, 'Heavy wheels and paint on full details.'],
+  ['clay', 'Clay mitt and lube', 'tool', 'count', 0, 0, 0, 'Rough paint and glass on full details.']
+].map(([key, name, kind, unit, size, low, per, why]) => ({ key, name, kind, unit, size, low, per, why }));
+/* the step-ups, best first */
+const UPGRADES = [
+  ['extractor', 'Hot water extractor or spot cleaner', 'Get this first. It pulls the dirt and cleaner out of seats and carpet instead of leaving them in, which is most of what makes a heavy interior look done.'],
+  ['air', 'Air blower tool (compressor gun or cordless blower)', 'Clears vents, seams and seat tracks in seconds before you vacuum. A cordless blower is easier on mobile jobs than a compressor.'],
+  ['drill', 'Drill brush set', 'Cheap and fast on carpet, mats and tires. Saves your arms on heavy jobs.'],
+  ['shopvac', 'Stronger wet and dry vacuum', 'Worth it if your vacuum is weak. It also picks up the water when you blot or rinse mats.'],
+  ['steamer', 'Steamer', 'Great on sticky cup holders, vents and odors, and it sanitizes. Nice to have, not a must: get it after the extractor.'],
+  ['tank', 'Water tank and pump', 'Lets you rinse at clients with no hose. Skip it if you stick to rinseless washes.'],
+  ['pressure', 'Pressure washer and foam cannon', 'Faster, safer pre-wash on muddy cars. Needs water and power at the job.'],
+  ['polisher', 'Dual action polisher', 'Only if you add paint correction or wax as a paid service.']
+].map(([key, name, why]) => ({ key, name, why, kind: 'tool', unit: 'count', size: 0, low: 0, per: 0 }));
+const catOf = k => CATALOG.find(c => c.key === k) || UPGRADES.find(c => c.key === k);
+const r1 = n => Math.round(n * 10) / 10;
+const amt = (s, n) => s.unit === 'oz' ? r1(n) + ' oz' : r1(n) + (r1(n) === 1 ? ' piece' : ' pieces');
+const supById = id => S.supplies.find(s => s.id === id);
+const supByKey = k => S.supplies.find(s => s.key === k);
+const haveKey = k => S.supplies.some(s => s.own && s.key === k);
+const isLow = s => s.own && s.unit === 'oz' && s.low > 0 && s.have <= s.low;
+const toGet = () => S.supplies.filter(s => !s.own || isLow(s));
+const stepOf = (p, lvl) => (HBCar.STEPS[p] || {})[lvl || 'med'];
+/* does supply s get used on part p at this level */
+function usesOn(s, p, lvl) {
+  if (s.key) { const st = stepOf(p, lvl); return !!st && st.uses.includes(s.key); }
+  return s.on.includes(SURF_OF[p]);
+}
+/* product a set of parts takes, by supply id, from the supplies on hand */
+function usage(parts, dirt) {
+  const out = {};
+  S.supplies.filter(s => s.own && s.per > 0).forEach(s => {
+    let n = 0;
+    parts.forEach(p => { const lvl = (dirt || {})[p] || 'med'; if (usesOn(s, p, lvl)) n += s.per * DIRT_X[lvl]; });
+    if (n > 0) out[s.id] = r1(n);
+  });
+  return out;
+}
+/* Keep the shelf in step with the checklist: count what the done parts took, and move only the difference since last time. */
+function applyUsage(ch) {
+  const done = pkgParts(ch).filter(p => ch.parts[p] === 'green'), want = usage(done, ch.dirt), used = ch.used || {};
+  const next = { ...used };
+  S.supplies.forEach(s => {
+    if (!s.own) return;
+    const d = r1((want[s.id] || 0) - (used[s.id] || 0)); if (!d) return;
+    s.have = Math.max(0, r1(s.have - d)); s.updatedAt = now();
+    if (want[s.id]) next[s.id] = want[s.id]; else delete next[s.id];
+  });
+  ch.used = next;
+}
+/* catalog keys a set of parts needs at a dirt level that aren't on hand */
+function missingFor(parts, lvl) {
+  const keys = new Set(); parts.forEach(p => { const st = stepOf(p, lvl); if (st) st.uses.forEach(k => keys.add(k)); });
+  return CATALOG.map(c => c.key).filter(k => keys.has(k) && !haveKey(k));
+}
+const bookingPkg = b => guessPkg(b.serviceName || svcName(b.serviceId));
+/* what a booking's package will take, and what's short */
+function planFor(pkg) {
+  const parts = HBCar.PKG[pkg].parts, need = usage(parts, {});
+  const short = [], tight = [];
+  Object.entries(need).forEach(([id, n]) => { const s = supById(id); if (s.have < n) short.push([s, n]); else if (s.low > 0 && s.have - n <= s.low) tight.push([s, n]); });
+  return { need, short, tight, missing: missingFor(parts, 'med') };
+}
+function planBlock(b) {
+  const pkg = bookingPkg(b), name = HBCar.PKG[pkg].name;
+  let sup;
+  if (!S.supplies.length) sup = `<p class="muted small">Set up your stock and this will warn you before a detail if you're short.</p><button type="button" class="ghost sm" data-act="openStock">Set up stock</button>`;
+  else {
+    const p = planFor(pkg), w = [];
+    if (p.short.length) w.push('Not enough ' + p.short.map(([s, n]) => `${s.name} (${amt(s, s.have)} left, needs about ${amt(s, n)})`).join(', '));
+    if (p.missing.length) w.push('Not on hand: ' + p.missing.map(k => catOf(k).name).join(', '));
+    const tight = p.tight.length ? `<p class="muted small">Running low after this one: ${esc(p.tight.map(([s]) => s.name).join(', '))}.</p>` : '';
+    sup = w.length ? `<ul class="warnlist">${w.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${tight}<button type="button" class="ghost sm" data-act="openShopping">See the shopping list</button>`
+      : `<p class="okline">Stock looks good for this car.</p>${tight}`;
+  }
+  return `<div class="plan"><div class="planhead"><b>Plan: ${esc(name)}</b><span class="muted small">${esc(PKG_TIME[pkg])}</span></div>${sup}</div>`;
+}
+function bookingWarnShort(b) {
+  if (!S.supplies.length) return '';
+  const p = planFor(bookingPkg(b)), names = [...p.short.map(([s]) => s.name), ...p.missing.map(k => catOf(k).name)];
+  return names.length ? `<p class="warnline">Short for this car: ${esc(names.slice(0, 3).join(', '))}${names.length > 3 ? ' and ' + (names.length - 3) + ' more' : ''}</p>` : '';
+}
+/* the next 7 days of bookings: will the shelf last, or is a shopping trip needed partway */
+function weekAhead() {
+  const t = today(), d = new Date(); d.setDate(d.getDate() + 6); const end = ymd(d);
+  const list = activeBookings().filter(b => b.status === 'booked' && b.date >= t && b.date <= end).sort(byWhen);
+  const cum = {}; let runOut = null; const missing = new Set();
+  list.forEach((b, i) => {
+    const pkg = bookingPkg(b), need = usage(HBCar.PKG[pkg].parts, {});
+    missingFor(HBCar.PKG[pkg].parts, 'med').forEach(k => missing.add(k));
+    Object.entries(need).forEach(([id, n]) => {
+      cum[id] = r1((cum[id] || 0) + n); const s = supById(id);
+      if (!runOut && cum[id] > s.have) runOut = { s, b, i };
+    });
+  });
+  const after = Object.entries(cum).map(([id, n]) => [supById(id), n]).filter(([s, n]) => s.low > 0 && s.have >= n && s.have - n <= s.low);
+  return { list, runOut, missing: CATALOG.map(c => c.key).filter(k => missing.has(k)), after, total: cum };
+}
+function weekText(wk) {
+  if (!wk.list.length) return { warn: false, line: 'No bookings in the next 7 days.' };
+  const n = wk.list.length, jobs = n + (n === 1 ? ' job' : ' jobs');
+  if (wk.runOut) {
+    const { s, b, i } = wk.runOut, who = firstName(b.client || '') || 'the client';
+    if (i === 0) return { warn: true, line: `${jobs} in the next 7 days. You don't have enough ${s.name} for your next one (${who}, ${dayLabel(b.date)}), so restock before it.` };
+    return { warn: true, line: `${jobs} in the next 7 days. You'll run out of ${s.name} before ${who}'s job on ${dayLabel(b.date)}, so plan a shopping trip partway through the week.` };
+  }
+  if (wk.missing.length) return { warn: true, line: `${jobs} in the next 7 days. Not on hand for them: ${wk.missing.map(k => catOf(k).name).slice(0, 3).join(', ')}${wk.missing.length > 3 ? ' and ' + (wk.missing.length - 3) + ' more' : ''}.` };
+  return { warn: false, line: `${jobs} in the next 7 days, and your stock covers them.` + (wk.after.length ? ` You'll be low on ${wk.after.map(([s]) => s.name).join(', ')} after.` : '') };
+}
+function renderSupCard() {
+  const card = $('#supCard'); if (!card) return;
+  if (!S.supplies.length) { card.innerHTML = `<h3 style="margin:0">Stock</h3><p class="muted small" style="margin:4px 0 0">Keep what you have and what to buy, and get a warning before a detail when you're short.</p><div class="btnrow"><button type="button" data-act="openStock">Set up stock</button></div>`; return; }
+  const wk = weekText(weekAhead()), low = S.supplies.filter(isLow), get = toGet().length;
+  const line = wk.warn ? wk.line : low.length ? `Low on ${low.slice(0, 3).map(s => s.name).join(', ')}.` : wk.line;
+  card.innerHTML = `<div class="save-top"><h3 style="margin:0">Stock</h3><button type="button" class="ghost sm" data-act="${get ? 'openShopping' : 'openStock'}">${get ? 'Shopping list · ' + get : 'Open'}</button></div><p class="${wk.warn || low.length ? 'warnline' : 'muted small'}" style="margin:6px 0 0">${esc(line)}</p>`;
+}
+
+/* the Stock tab */
+let supTab = 'have', editingSup = null, supKind = 'chem', supOwn = true, supOn = [];
+function openStock(tab) { if (openEl) closeSheet(); curCheck = null; supTab = tab || 'have'; if (view === 'stock') render(); else location.hash = '#stock'; }
+function supRow(s) {
+  const pct = s.unit === 'oz' && s.size > 0 ? Math.min(100, s.have / s.size * 100) : null;
+  const level = s.unit === 'oz' ? `${amt(s, s.have)}${s.size ? ' of ' + amt(s, s.size) : ''}` : s.have > 0 ? amt(s, s.have) : 'Have it';
+  return `<div class="suprow${isLow(s) ? ' low' : ''}"><button type="button" class="supname" data-sup="${esc(s.id)}"><b>${esc(s.name)}</b><span class="muted small">${esc(level)}${isLow(s) ? ' · <span class="flag">Low</span>' : ''}</span>` +
+    (pct === null ? '' : `<span class="supbar"><i style="width:${pct.toFixed(0)}%"></i></span>`) + `</button>` +
+    (s.unit === 'oz' ? `<button type="button" class="ghost sm" data-act="supRefill" data-sid="${esc(s.id)}">Refilled</button>` : '') + `</div>`;
+}
+function getRow(s) {
+  const c = s.key && catOf(s.key);
+  const why = s.own ? `Low: ${amt(s, s.have)} left` : (c && c.why) || KINDS[s.kind];
+  return `<div class="suprow"><button type="button" class="supname" data-sup="${esc(s.id)}"><b>${esc(s.name)}</b><span class="muted small">${esc(why)}</span></button><button type="button" class="sm" data-act="supGot" data-sid="${esc(s.id)}">Got it</button></div>`;
+}
+function upgradeRow(u, i) {
+  const s = supByKey(u.key), state = s ? (s.own ? '<span class="tag ok">Have it</span>' : '<span class="tag">On your list</span>') :
+    `<div class="mini"><button type="button" class="sm" data-act="upAdd" data-key="${u.key}">Add to list</button><button type="button" class="ghost sm" data-act="upHave" data-key="${u.key}">I have it</button></div>`;
+  return `<div class="uprow"><b>${i + 1}. ${esc(u.name)}</b><p class="muted small">${esc(u.why)}</p>${state}</div>`;
+}
+const fullMissing = () => missingFor(HBCar.PKG.full.parts, 'heavy').filter(k => !supByKey(k));
+function renderStock() {
+  const get = toGet();
+  $('#supTabs').innerHTML = [['have', 'On hand'], ['get', 'To get' + (get.length ? ' (' + get.length + ')' : '')], ['up', 'Upgrades']].map(([k, n]) => `<button type="button" data-stab="${k}" class="${supTab === k ? 'on' : ''}">${n}</button>`).join('');
+  const wk = weekAhead(), wt = weekText(wk), wc = $('#weekCard');
+  wc.hidden = !S.supplies.length;
+  wc.innerHTML = S.supplies.length ? `<h3 style="margin:0">Next 7 days</h3><p class="${wt.warn ? 'warnline' : 'muted'}" style="margin:6px 0 0">${esc(wt.line)}</p>` +
+    (Object.keys(wk.total).length ? `<ul class="uselist">${Object.entries(wk.total).map(([id, n]) => { const s = supById(id); return `<li><span>${esc(s.name)}</span><b class="${n > s.have ? 'neg' : ''}">needs ${esc(amt(s, n))}, have ${esc(amt(s, s.have))}</b></li>`; }).join('')}</ul><p class="muted small">Counted at medium dirt for each booking's package.</p>` : '') : '';
+  const missing = fullMissing();
+  let h = '';
+  if (!S.supplies.length) h = `<div class="empty">Nothing here yet.<br><br><button type="button" data-act="supSeed">Add what you told me you have, plus what the checklist needs</button><p class="muted small" style="margin:10px 0 0">You can change or delete any of it. The amounts are starting guesses.</p></div>`;
+  else if (supTab === 'have') {
+    const mine = S.supplies.filter(s => s.own);
+    h = (mine.length ? Object.entries(KINDS).map(([k, n]) => { const l = mine.filter(s => s.kind === k).sort((a, b) => a.name.localeCompare(b.name)); return l.length ? `<h4 class="suph">${esc(n)}</h4>${l.map(supRow).join('')}` : ''; }).join('')
+      : '<div class="empty">Nothing marked as on hand yet.</div>') + `<div class="docacts"><button type="button" class="ghost" data-act="supAdd">Add a supply</button></div>`;
+  } else if (supTab === 'get') {
+    const low = get.filter(s => s.own), buy = get.filter(s => !s.own), isUp = s => UPGRADES.some(u => u.key === s.key);
+    const order = s => { const i = CATALOG.findIndex(c => c.key === s.key); return i < 0 ? 99 : i; };
+    const first = buy.filter(s => !isUp(s)).sort((a, b) => order(a) - order(b)), ups = buy.filter(isUp);
+    h = (missing.length ? `<div class="autofill"><p class="muted small" style="margin:0 0 8px">${missing.length} ${missing.length === 1 ? 'thing the checklist steps use isn\'t' : 'things the checklist steps use aren\'t'} on hand or on this list.</p><button type="button" data-act="supFill">Add ${missing.length === 1 ? 'it' : 'them'} to the list</button></div>` : '') +
+      (low.length ? '<h4 class="suph">Running low</h4>' + low.map(getRow).join('') : '') +
+      (first.length ? '<h4 class="suph">Get first: what the checklist needs</h4>' + first.map(getRow).join('') : '') +
+      (ups.length ? '<h4 class="suph">Upgrades you picked</h4>' + ups.map(getRow).join('') : '') +
+      (get.length ? '' : missing.length ? '' : '<div class="empty">Nothing to get right now.</div>') +
+      `<div class="docacts">${get.length ? '<button type="button" class="ghost" data-act="supCopy">Copy the list</button>' : ''}<button type="button" class="ghost" data-act="supAddGet">Add something</button></div>`;
+  } else h = `<p class="muted small" style="margin:12px 2px 0">Things that would make jobs faster or better, best first. Sort out the "Get first" list before these.</p>${UPGRADES.map(upgradeRow).join('')}`;
+  $('#supList').innerHTML = h;
+}
+function supChips() {
+  $('#supKind').innerHTML = Object.entries(KINDS).map(([k, n]) => `<button type="button" class="chip${supKind === k ? ' on' : ''}" data-skind="${k}">${esc(n)}</button>`).join('');
+  $('#supOwnSeg').innerHTML = `<button type="button" data-sown="1" class="${supOwn ? 'on' : ''}">I have it</button><button type="button" data-sown="0" class="${supOwn ? '' : 'on'}">Need to get it</button>`;
+  $('#supOn').innerHTML = Object.entries(SURF).map(([k, n]) => `<button type="button" class="chip${supOn.includes(k) ? ' on' : ''}" data-son="${k}">${esc(n)}</button>`).join('');
+}
+function openSupEdit(s, own) {
+  editingSup = s || null; const f = $('#supForm').elements;
+  $('#supForm').reset();
+  f.name.value = s ? s.name : ''; f.unit.value = s ? s.unit : 'oz';
+  f.have.value = s && s.have ? s.have : ''; f.size.value = s && s.size ? s.size : ''; f.low.value = s && s.low ? s.low : ''; f.per.value = s && s.per ? s.per : '';
+  supKind = s ? s.kind : 'chem'; supOwn = s ? s.own : own !== false; supOn = s ? [...s.on] : [];
+  $('#supTitle').textContent = s ? 'Edit supply' : 'Add a supply';
+  $('#delSup').hidden = !s;
+  $('#supOnField').hidden = !!(s && s.key);
+  $('#supStepNote').hidden = !(s && s.key);
+  supChips(); openSheet('#supEdit');
+}
+function saveSup(e) {
+  e.preventDefault();
+  const f = $('#supForm').elements, name = f.name.value.trim(); if (!name) { toast('Give it a name.'); return; }
+  const n = v => { const x = parseFloat(v); return Number.isFinite(x) && x > 0 ? r1(x) : 0; };
+  const s = editingSup || { id: uid(), key: '', createdAt: now() };
+  Object.assign(s, { name, kind: supKind, unit: f.unit.value === 'count' ? 'count' : 'oz', have: n(f.have.value), size: n(f.size.value), low: n(f.low.value), own: supOwn, on: supOn.filter(x => SURF[x]), per: n(f.per.value), updatedAt: now() });
+  if (s.own && !s.have && s.size && !editingSup) s.have = s.size;
+  const added = !editingSup; if (added) S.supplies.push(s);
+  persist(); closeSheet(); render();
+  toast(added ? name + ' added.' : 'Saved.');
+}
+function supSnapshot(s, fn) { const old = { ...s }; fn(); s.updatedAt = now(); persist(); render(); return () => { Object.assign(s, old); persist(); render(); }; }
+function supGot(s) {
+  const undo = supSnapshot(s, () => { s.own = true; if (s.unit === 'oz') s.have = s.size || s.have; else if (!s.have && s.size) s.have = s.size; });
+  toast(s.name + ' is on the shelf now.', 'Undo', undo);
+}
+function supRefill(s) {
+  const undo = supSnapshot(s, () => { s.have = s.size || s.have; });
+  toast(s.name + ' refilled' + (s.size ? ' to ' + amt(s, s.size) : '') + '.', 'Undo', undo);
+}
+async function supCopy() {
+  const text = 'Detailing shopping list\n' + toGet().map(s => '- ' + s.name + (s.own ? ' (running low)' : '')).join('\n');
+  try { await navigator.clipboard.writeText(text); toast('Shopping list copied. Paste it in Notes or Reminders.'); }
+  catch (e) { toast('Copying didn\'t work on this phone.'); }
+}
+const fromCat = (c, own) => ({ id: uid(), key: c.key, name: c.name, kind: c.kind, unit: c.unit, have: own && c.unit === 'oz' ? c.size : 0, size: c.size, low: c.low, own, on: [], per: c.per, createdAt: now(), updatedAt: now() });
+/* what Christian said he has on Dec 15: a vacuum, chemicals (taken as an all-purpose interior cleaner), rags, brushes and agitators, spray bottles */
+const HAS = ['vac', 'apc', 'towels', 'brushes', 'sprayers'];
+function supSeed() {
+  if (S.supplies.length) return;
+  S.supplies = CATALOG.map(c => fromCat(c, HAS.includes(c.key)));
+  persist(); render();
+  toast(`Added ${HAS.length} things you have and ${CATALOG.length - HAS.length} the checklist needs. Tap any of them to change it.`);
+}
+function supFill() {
+  const add = fullMissing().map(k => fromCat(catOf(k), false));
+  S.supplies.push(...add); persist(); render();
+  toast(`Added ${add.length} to your shopping list.`, 'Undo', () => { S.supplies = S.supplies.filter(s => !add.includes(s)); persist(); render(); });
+}
+function upAdd(key, own) {
+  const u = catOf(key); if (!u || supByKey(key)) return;
+  const s = fromCat(u, own); S.supplies.push(s); persist(); render();
+  toast(own ? u.name + ' is on the shelf.' : u.name + ' added to To get.', 'Undo', () => { S.supplies = S.supplies.filter(x => x !== s); persist(); render(); });
+}
+function cleanSupply(x) {
+  if (!x || typeof x.id !== 'string' || typeof x.name !== 'string' || !x.name.trim()) return null;
+  const n = v => { const y = Number(v); return Number.isFinite(y) && y > 0 ? r1(y) : 0; };
+  return { id: x.id, key: typeof x.key === 'string' && catOf(x.key) ? x.key : '', name: x.name.slice(0, 120), kind: KINDS[x.kind] ? x.kind : 'chem', unit: x.unit === 'count' ? 'count' : 'oz', have: n(x.have), size: n(x.size), low: n(x.low), own: x.own !== false,
+    on: Array.isArray(x.on) ? x.on.filter(k => SURF[k]) : [], per: n(x.per), createdAt: typeof x.createdAt === 'string' ? x.createdAt : now(), updatedAt: typeof x.updatedAt === 'string' ? x.updatedAt : now() };
+}
+/* the steps for a part at a level, and anything they use that isn't on hand */
+function stepHtml(id, lvl, label) {
+  const st = stepOf(id, lvl); if (!st) return '';
+  const miss = S.supplies.length ? st.uses.filter(k => !haveKey(k)) : [], better = st.better.filter(k => !haveKey(k));
+  return `<p class="ckstep">${label ? `<b>${esc(label)}:</b> ` : ''}${esc(st.text)}</p>` +
+    (miss.length ? `<p class="warnline small">Not on hand: ${esc(miss.map(k => catOf(k).name).join(', '))}</p>` : '') +
+    (better.length && lvl === 'heavy' ? `<p class="muted small">Easier with: ${esc(better.map(k => catOf(k).name).join(', '))}</p>` : '');
+}
+/* what the done parts took, shown on the checklist */
+function useBlock(ch) {
+  if (!S.supplies.some(s => s.own)) return `<h4 class="suph">Product used on this car</h4><p class="muted small">Set up your stock and the dirt marks will count what you used.</p><button type="button" class="ghost sm" data-act="openStock">Set up stock</button>`;
+  const used = Object.entries(ch.used || {}).map(([id, n]) => [supById(id), n]).filter(([s]) => s);
+  return `<h4 class="suph">Product used on this car</h4>` + (used.length ? `<ul class="uselist">${used.map(([s, n]) => `<li><span>${esc(s.name)}</span><b>${esc(amt(s, n))}</b></li>`).join('')}</ul><p class="muted small">Taken off your stock as parts turn green. Light counts half, heavy counts double.</p>`
+    : '<p class="muted small">Nothing counted yet. It adds up as parts turn green.</p>');
+}
+
 /* ---------- events ---------- */
 document.addEventListener('toggle', e => {
   const d = e.target; if (!d.matches || !d.matches('#ckSecs details')) return;
   if (d.open) ckOpen.add(d.dataset.sec); else ckOpen.delete(d.dataset.sec);
 }, true);
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar]');
+  const t = e.target.closest('[data-sup],[data-stab],[data-skind],[data-sown],[data-son],[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar]');
   if (!t) return;
+  if (t.dataset.sup) { openSupEdit(supById(t.dataset.sup)); return; }
+  if (t.dataset.stab) { supTab = t.dataset.stab; renderStock(); return; }
+  if (t.dataset.skind) { supKind = t.dataset.skind; const f = $('#supForm').elements; if (supKind !== 'chem' && !f.per.value) f.unit.value = 'count'; supChips(); return; }
+  if (t.dataset.sown) { supOwn = t.dataset.sown === '1'; supChips(); return; }
+  if (t.dataset.son) { const k = t.dataset.son; supOn = supOn.includes(k) ? supOn.filter(x => x !== k) : [...supOn, k]; supChips(); return; }
   if (t.dataset.dirt) { setDirt(t.dataset.dpart, t.dataset.dirt); return; }
   if (t.hasAttribute('data-part')) { tapPart(t.getAttribute('data-part')); return; }
   if (t.dataset.side) { ckSide = t.dataset.side; renderCheck(); return; }
@@ -1411,6 +1706,17 @@ document.addEventListener('click', async e => {
   else if (act === 'bookingCheck') { const b = editingBooking; if (b) openCheck({ booking: b }, () => openBooking(bookingById(b.id) || b)); }
   else if (act === 'jobCheck') { const j = editingJob; if (j) openCheck({ job: j }, () => openJob(S.jobs.find(x => x.id === j.id) || j)); }
   else if (act === 'closeCheck') closeCheck();
+  else if (act === 'openStock') openStock('have');
+  else if (act === 'openShopping') openStock('get');
+  else if (act === 'supAdd') openSupEdit(null, true);
+  else if (act === 'supAddGet') openSupEdit(null, false);
+  else if (act === 'supSeed') supSeed();
+  else if (act === 'supFill') supFill();
+  else if (act === 'supCopy') supCopy();
+  else if (act === 'supRefill') { const s = supById(t.dataset.sid); if (s) supRefill(s); }
+  else if (act === 'supGot') { const s = supById(t.dataset.sid); if (s) supGot(s); }
+  else if (act === 'upAdd' || act === 'upHave') upAdd(t.dataset.key, act === 'upHave');
+  else if (act === 'deleteSup') { const s = editingSup; if (s && await confirmBox('Delete ' + s.name + '?', 'Delete')) { S.supplies = S.supplies.filter(x => x !== s); persist(); closeSheet(); render(); toast(s.name + ' deleted.'); } }
   else if (act === 'ckAllDone') setAllParts('green');
   else if (act === 'ckGoNext') goNext();
   else if (act === 'ckClear') { if (!curCheck || !checkCounts(curCheck).any || await confirmBox('Clear every part on this checklist?', 'Clear')) setAllParts(null); }
@@ -1486,6 +1792,7 @@ document.addEventListener('click', async e => {
 $('#jobForm').addEventListener('submit', saveJob);
 $('#saveForm').addEventListener('submit', saveSaving);
 $('#expForm').addEventListener('submit', saveExpense);
+$('#supForm').addEventListener('submit', saveSup);
 $('#remindDays').addEventListener('input', e => { const v = parseInt(e.target.value, 10); S.settings.remindDays = Number.isFinite(v) && v >= 0 ? Math.min(v, 30) : 3; persist(); });
 $('#clientForm').addEventListener('submit', saveClient);
 $('#docForm').addEventListener('submit', saveDoc);

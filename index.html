@@ -38,6 +38,7 @@
       <button class="heroalt" data-act="newExpense">Add an expense: gas, supplies, gear</button>
     </div>
     <div class="card" id="upCard" hidden></div>
+    <div class="card" id="supCard"></div>
     <div class="card" id="dueCard" hidden></div>
     <div class="card" id="unpaidCard" hidden></div>
     <div class="card" id="saveCard"></div>
@@ -84,6 +85,12 @@
     <div class="card" id="savingsBlock"></div>
   </section>
 
+  <section class="view" id="v-stock" hidden>
+    <div class="seg" id="supTabs" role="tablist"></div>
+    <div class="card" id="weekCard" hidden></div>
+    <div id="supList" class="suplist"></div>
+  </section>
+
   <section class="view" id="v-more" hidden>
     <div class="card" id="installCard"></div>
     <div class="card">
@@ -97,6 +104,7 @@
         <li><b>Repeat client reminders</b><span class="tag ok">Ready</span></li>
         <li><b>Send invoices by text or email</b><span class="tag ok">Ready</span></li>
         <li><b>Car checklist</b><span class="tag ok">Ready</span></li>
+        <li><b>Stock, shopping list and upgrades</b><span class="tag ok">Ready</span></li>
       </ul>
       <p class="muted">New tools show up as tabs in this same app, so there is only ever one app to open.</p>
     </div>
@@ -168,6 +176,7 @@
   <a href="#clients" data-v="clients"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.6c2 .6 3.2 2.4 3.5 5.4"/></svg>Clients<i class="tabdot" id="clientDot" hidden></i></a>
   <a href="#docs" data-v="docs"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/></svg>Invoices</a>
   <a href="#money" data-v="money"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Money</a>
+  <a href="#stock" data-v="stock"><svg viewBox="0 0 24 24"><path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/></svg>Stock</a>
   <a href="#more" data-v="more"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>More</a>
 </nav>
 
@@ -323,10 +332,38 @@
     <div class="cknext" id="ckNext"></div>
     <div class="cklegend"><span><i class="ckdot"></i>Not started</span><span><i class="ckdot gold"></i>Almost done</span><span><i class="ckdot green"></i>Done</span><span><b class="ckdk">L M H</b>How dirty</span></div>
     <div id="ckSecs" class="cksecs"></div>
+    <div id="ckUse" class="ckuse"></div>
     <div class="docacts"><button type="button" class="ghost" data-act="ckAllDone">Mark everything done</button><button type="button" class="ghost" data-act="ckClear">Start over</button></div>
     <p class="muted small center" style="margin-top:14px">Saved on this phone as you tap.</p>
   </div>
 </div>
+<div class="sheet" id="supEdit" hidden>
+  <form id="supForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b id="supTitle">Add a supply</b>
+      <button type="submit" class="link strong">Save</button>
+    </div>
+    <label class="field"><span>Name</span><input name="name" autocomplete="off" placeholder="e.g. Fabric cleaner" required></label>
+    <div class="field"><span>What kind</span><div class="chips" id="supKind"></div></div>
+    <div class="field"><span>On hand?</span><div class="seg" id="supOwnSeg"></div></div>
+    <div class="grid2">
+      <label class="field"><span>How much is left</span><input name="have" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0"></label>
+      <label class="field"><span>Full size</span><input name="size" type="number" inputmode="decimal" min="0" step="0.1" placeholder="e.g. 32"></label>
+    </div>
+    <div class="grid2">
+      <label class="field"><span>Counted in</span><select name="unit"><option value="oz">Ounces</option><option value="count">Pieces</option></select></label>
+      <label class="field"><span>Warn me at</span><input name="low" type="number" inputmode="decimal" min="0" step="0.1" placeholder="e.g. 8"></label>
+    </div>
+    <div class="field" id="supOnField"><span>Used on</span><div class="chips" id="supOn"></div></div>
+    <p class="muted small" id="supStepNote" hidden>Where it gets used follows the checklist steps for each part.</p>
+    <label class="field"><span>How much one area takes at medium dirt</span><input name="per" type="number" inputmode="decimal" min="0" step="0.1" placeholder="e.g. 1.5"></label>
+    <p class="muted small">Light counts half and heavy counts double. Leave it empty for tools and towels.</p>
+    <button type="submit" class="savebig">Save supply</button>
+    <button type="button" class="danger" id="delSup" data-act="deleteSup" hidden>Delete this supply</button>
+  </form>
+</div>
+
 <div class="sheet" id="pasteSheet" hidden>
   <div class="sheet-body">
     <div class="sheet-head">

@@ -115,7 +115,7 @@ button.sm{min-height:44px;padding:0 12px}
 .steps{margin:6px 0 0;padding-left:22px}
 .steps li{margin:4px 0}
 
-.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));-webkit-user-select:none;user-select:none;align-items:center;background:var(--card);border-top:1px solid var(--line);
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));-webkit-user-select:none;user-select:none;align-items:center;background:var(--card);border-top:1px solid var(--line);
   padding:6px max(8px,env(safe-area-inset-left)) calc(6px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-right))}
 .tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;letter-spacing:-.1px;white-space:nowrap;color:var(--muted);text-decoration:none;min-height:48px;justify-content:center;font-weight:600}
 .tabs a.on{color:var(--green2)}
@@ -334,3 +334,38 @@ button.wide,.sheet button.wide{width:100%;margin-top:10px}
 .ckrow2.last{background:color-mix(in srgb,#f2b824 8%,transparent);margin:0 -12px;padding:0 12px}
 .ckrow2.off{opacity:.5}
 .sheet .ckname{display:flex;align-items:center;gap:8px;background:transparent!important;color:var(--ink)!important;border:0;padding:6px 0!important;font-weight:500!important;text-align:left;min-height:44px;flex:1;min-width:0}
+
+/* 1.7 stock, shopping and planning */
+@media (max-width:380px){.tabs a{font-size:10px;letter-spacing:-.2px}}
+#supTabs{margin-bottom:12px}
+.suplist{margin-top:4px}
+.suph{margin:18px 2px 6px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.suprow{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:6px 0}
+.suprow .supname{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:transparent;border:0;color:var(--ink);padding:6px 2px;min-height:48px;font:inherit}
+.suprow .supname b{font-weight:600}
+.suprow.low .supname b{color:var(--bad)}
+.suprow > button.sm{flex:none;min-height:44px;border-radius:12px;border:0;background:var(--green2);color:#fff;font-weight:600;padding:0 14px}
+.suprow > button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.supbar{display:block;width:100%;height:5px;border-radius:9px;background:color-mix(in srgb,var(--green2) 14%,transparent);overflow:hidden;margin-top:3px}
+.supbar i{display:block;height:100%;background:var(--ok);border-radius:9px;transition:width .4s ease}
+.suprow.low .supbar i{background:var(--bad)}
+.suplist .docacts button,.suplist .autofill button,.suplist .empty button,.uprow .mini button{min-height:44px;border-radius:12px;border:0;background:var(--green2);color:#fff;font-weight:600;padding:0 14px}
+.suplist .docacts button.ghost,.uprow .mini button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.autofill{margin-top:6px;padding:12px 14px;border-radius:14px;border:1px dashed var(--peach);background:color-mix(in srgb,var(--peach) 10%,var(--card))}
+.autofill button{width:100%}
+.uprow{padding:12px 0;border-bottom:1px solid var(--line)}
+.uprow p{margin:4px 0 8px}
+.uprow .mini{display:flex;gap:8px}
+.warnline{color:var(--bad);font-size:14px;font-weight:600;margin:6px 2px 0}
+.warnline.small{font-size:13px}
+.okline{color:var(--ok);font-weight:600;margin:6px 0}
+.plan{margin-top:16px;padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:color-mix(in srgb,var(--green2) 6%,var(--card))}
+.planhead{display:flex;flex-direction:column;gap:2px}
+.warnlist{margin:8px 0;padding-left:18px;color:var(--bad);font-size:14px}
+.warnlist li{margin:2px 0}
+.ckuse{margin-top:16px}
+.uselist{list-style:none;margin:8px 0 6px;padding:0}
+.uselist li{display:flex;justify-content:space-between;gap:10px;padding:6px 2px;border-bottom:1px solid var(--line);font-size:14px}
+.uselist li b{text-align:right;white-space:nowrap}
+.ckstep{margin:8px 2px 0;font-size:14px;line-height:1.4}
+.ckrowstep{margin:-2px 2px 8px 30px;font-size:13px;line-height:1.35;color:var(--muted)}
