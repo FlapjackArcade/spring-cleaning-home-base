@@ -590,3 +590,41 @@ a.btnlink{flex:1 1 140px;display:flex;align-items:center;justify-content:center;
 /* 1.13.1 product picks */
 .uprow .pick{display:flex;flex-direction:column;gap:2px;margin:0 0 10px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--green2) 8%,transparent);border-left:3px solid var(--green2)}
 .uprow.have .pick{opacity:.75}
+
+/* 1.14 posting to social */
+.postpics{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.ppick{position:relative;padding:0;border:2px solid transparent;border-radius:12px;overflow:hidden;background:var(--line);aspect-ratio:1;cursor:pointer}
+.ppick img{width:100%;height:100%;object-fit:cover;display:block}
+.ppick span{position:absolute;left:6px;bottom:6px;font-size:12px;font-weight:700;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:99px}
+.ppick i{position:absolute;right:6px;top:6px;width:24px;height:24px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.3);color:#fff;font:700 13px/20px system-ui;text-align:center;font-style:normal}
+.ppick.on{border-color:var(--green2)}
+.ppick.on i{background:var(--green2)}
+#postText{width:100%;box-sizing:border-box}
+.tog{display:flex;gap:10px;align-items:center;margin:12px 0 0}
+.tog[hidden]{display:none}
+.sociallinks a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 14px;border-radius:12px;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-weight:600}
+
+/* 1.14 Home as the hub */
+.tabs.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.tabs button.tabfind{display:flex;flex-direction:column;align-items:center;gap:2px;font:inherit;font-size:11px;font-weight:600;color:var(--muted);background:none;border:0;min-height:48px;justify-content:center;cursor:pointer}
+.tabs button.tabfind svg{box-sizing:content-box;padding:3px 10px;border-radius:99px}
+.backhome{margin-left:auto;margin-right:8px;background:color-mix(in srgb,#fff 16%,transparent);color:inherit;border:0;border-radius:99px;min-height:36px;padding:0 14px;font:inherit;font-weight:700;font-size:14px}
+.backhome[hidden]{display:none}
+.hub{margin:6px 0 4px}
+.hubg{margin:14px 0 0}
+.hubh{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:4px 2px 8px;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.hubh h2{margin:0;font-size:17px}
+.hubh i{margin-left:auto;font-style:normal;font-size:20px;line-height:1;color:var(--muted);transform:rotate(90deg);transition:transform .2s}
+.hubg.shut .hubh i{transform:rotate(0)}
+.hubgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.hubt{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-height:88px;padding:10px;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);text-align:left;text-decoration:none;font:inherit;cursor:pointer;min-width:0}
+.hubt svg{width:20px;height:20px;padding:7px;box-sizing:content-box;border-radius:11px;color:var(--green2);background:color-mix(in srgb,var(--green2) 12%,transparent);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.hubt b{font-size:13.5px;line-height:1.2}
+.hubt span{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+@media (prefers-color-scheme:dark){.hubt svg{color:var(--peach);background:color-mix(in srgb,var(--peach) 16%,transparent)}}
+@media (prefers-reduced-motion:no-preference){.hubt{transition:transform .14s ease}.hubt:active{transform:scale(.95)}}
+#findQ{width:100%;box-sizing:border-box;margin:4px 0 2px}
+.findrow{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto;column-gap:12px;align-items:center;width:100%;padding:10px 2px;border:0;border-bottom:1px solid var(--line);background:none;color:inherit;font:inherit;text-align:left;text-decoration:none;cursor:pointer}
+.findrow svg{grid-row:1/3;width:20px;height:20px;padding:8px;box-sizing:content-box;border-radius:12px;color:var(--green2);background:color-mix(in srgb,var(--green2) 12%,transparent);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.findrow b{font-size:15px}
+@media (prefers-color-scheme:dark){.findrow svg{color:var(--peach);background:color-mix(in srgb,var(--peach) 16%,transparent)}}

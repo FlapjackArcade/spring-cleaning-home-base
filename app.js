@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.13.2';
+const VERSION = '1.14.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -193,7 +193,7 @@ function sortedJobs() { return [...S.jobs].sort((a, b) => b.date.localeCompare(a
 
 function renderHome() {
   const wk = jobsBetween(...weekRange()), mo = jobsBetween(...monthRange());
-  hello(); renderTimer(); renderShortcuts(); countUp($('#hWeek'), sum(wk, total)); $('#hWeekJobs').textContent = wk.length + (wk.length === 1 ? ' job' : ' jobs');
+  hello(); renderTimer(); renderShortcuts(); renderHub(); countUp($('#hWeek'), sum(wk, total)); $('#hWeekJobs').textContent = wk.length + (wk.length === 1 ? ' job' : ' jobs');
   countUp($('#hMonth'), sum(mo, total)); $('#hMonthJobs').textContent = mo.length + (mo.length === 1 ? ' job' : ' jobs');
   const wr = weekRange(), mr = monthRange();
   if (expBetween(...wr).length) $('#hWeekJobs').textContent += ' · kept ' + moneyS(keptBetween(...wr));
@@ -332,6 +332,7 @@ function renderMore() {
   $('#ver').textContent = VERSION;
   $('#remindDays').value = S.settings.remindDays ?? 3;
   document.querySelectorAll('[data-biz]').forEach(i => { i.value = S.settings.biz[i.dataset.biz] ?? ''; });
+  renderSocialLinks();
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   $('#installCard').innerHTML = standalone ? `<h3>Installed on this phone</h3><p class="muted" style="margin:0">It opens from your home screen and works with no signal.</p>` :
@@ -352,8 +353,8 @@ async function storageInfo() {
 
 function render() {
   document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== 'v-' + view);
-  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.v === view));
-  const dn = dueClients().length, dot = $('#clientDot'); dot.hidden = !dn; dot.textContent = dn;
+  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.v === view || (a.dataset.v === 'home' && view !== 'jobs')));
+  $('#backHome').hidden = view === 'home' || view === 'jobs';
   $('#viewName').textContent = { home: 'Home base', jobs: 'Jobs', clients: 'Clients', docs: 'Invoices and quotes', money: 'Money', stock: 'Stock and shopping', more: 'More' }[view];
   ({ home: renderHome, jobs: renderJobs, clients: renderClients, docs: renderDocs, money: renderMoney, stock: renderStock, more: renderMore })[view]();
 }
@@ -559,6 +560,8 @@ function closeSheet() { if (openEl) openEl.hidden = true; openEl = null; documen
 /* ---------- invoices and quotes ---------- */
 const BIZ_DEFAULT = { name: 'Spring Cleaning', phone: '', email: '', site: '', pay: '', footer: 'Thank you for your business.', quoteDays: 14, desk: '',
   remindText: 'Hi {first}, it\'s {business}. Your next detail is due around {date}. Want me to put you on the schedule?',
+  ig: '', fb: '', tt: '', gb: '', tags: '#mobiledetailing #cardetailing #autodetailing',
+  postText: 'Fresh {service} on a {vehicle}. Before and after.\n\nBook your detail: {site}\n{tags}',
   review: '', reviewText: 'Hi {first}, thanks for having {business} out today! If you\'re happy with how it came out, a quick review would mean a lot{review}. And if a friend needs their car done, I\'d love the referral.' };
 const DOC_LABEL = { invoice: 'Invoice', quote: 'Quote' };
 const STATUS_LABEL = { draft: 'Draft', sent: 'Sent', accepted: 'Accepted', declined: 'Declined', invoiced: 'Invoiced', paid: 'Paid' };
@@ -1921,7 +1924,7 @@ function renderWrapPhotos() {
   const el = $('#wrapPhotos'); if (!el) return;
   const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); if (!j) { el.innerHTML = ''; return; }
   const list = byKind(j.photos || []), hasAfter = list.some(p => p.kind === 'after');
-  el.innerHTML = `<h3 class="sp">Photos</h3>${list.length ? `<div class="phstrip">${stripHtml(list, 'wrap')}</div>` : ''}<div class="btnrow tight"><button type="button" class="${hasAfter ? 'ghost ' : ''}sm" data-act="phAdd" data-phfor="wrap" data-phkind="after">${hasAfter ? 'Add more after photos' : 'Add after photos'}</button>${list.some(p => p.kind !== 'after') ? '' : `<button type="button" class="ghost sm" data-act="phAdd" data-phfor="wrap" data-phkind="before">Add before</button>`}</div>`;
+  el.innerHTML = `<h3 class="sp">Photos</h3>${list.length ? `<div class="phstrip">${stripHtml(list, 'wrap')}</div>` : ''}<div class="btnrow tight"><button type="button" class="${hasAfter ? 'ghost ' : ''}sm" data-act="phAdd" data-phfor="wrap" data-phkind="after">${hasAfter ? 'Add more after photos' : 'Add after photos'}</button>${list.some(p => p.kind !== 'after') ? '' : `<button type="button" class="ghost sm" data-act="phAdd" data-phfor="wrap" data-phkind="before">Add before</button>`}${list.length ? `<button type="button" class="ghost sm" data-act="postJob" data-jid="${esc(j.id)}">Post to social</button>` : ''}</div>`;
   fillThumbs(el);
 }
 function clientPhotos(c) {
@@ -1976,6 +1979,107 @@ async function removePhoto() {
   viewList = phListFor(viewCtx); viewAt = Math.min(viewAt, viewList.length - 1);
   if (!viewList.length) closeViewer(); else drawViewer();
 }
+
+/* ---------- 1.14 posting to social media ----------
+   A web app can't sign in to Instagram or Facebook, so posting goes through the phone's share sheet:
+   Home Base gets the photos and a caption ready, and you pick the app and tap Post there. Nothing posts by itself. */
+const SOCIAL = [
+  ['ig', 'Instagram', h => 'https://instagram.com/' + h],
+  ['fb', 'Facebook', h => 'https://facebook.com/' + h],
+  ['tt', 'TikTok', h => 'https://www.tiktok.com/@' + h],
+  ['gb', 'Google', null]
+];
+function socialUrl(key) {
+  const raw = String(S.settings.biz[key] || '').trim(); if (!raw) return '';
+  const row = SOCIAL.find(x => x[0] === key);
+  if (/^@?[a-z0-9._-]+$/i.test(raw) && !/\.(com|net|org|co|me|page)$/i.test(raw) && row[2]) return row[2](raw.replace(/^@/, ''));
+  return safeUrl(raw);
+}
+function socialLinksHtml() {
+  const l = SOCIAL.map(([k, n]) => [n, socialUrl(k)]).filter(([, u]) => u);
+  return l.length ? `<div class="btnrow tight sociallinks">${l.map(([n, u]) => `<a class="btn ghost sm" href="${esc(u)}" target="_blank" rel="noopener">Open ${esc(n)}</a>`).join('')}</div>` : '';
+}
+function renderSocialLinks() { const el = $('#socialLinks'); if (el) el.innerHTML = socialLinksHtml(); }
+let postJob = null, postSel = [], postFiles = null, postBuild = 0;
+const latestPhotoJob = () => S.jobs.filter(j => (j.photos || []).length).sort((a, b) => (b.date + (b.updatedAt || '')).localeCompare(a.date + (a.updatedAt || '')))[0] || null;
+function postCaption(j) {
+  const b = S.settings.biz, svc = (j.serviceName || 'detail').replace(/\s*\(.*\)\s*$/, '');
+  const t = fillIn(b.postText || BIZ_DEFAULT.postText, { service: svc.toLowerCase(), vehicle: j.vehicle || 'car', site: b.site || '', business: b.name || 'Spring Cleaning', tags: b.tags || '' });
+  return t.split('\n').filter((line, i, a) => !/:\s*$/.test(line) || line.trim() === '').join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function openPost(jobId) {
+  const j = jobId ? S.jobs.find(x => x.id === jobId) : latestPhotoJob();
+  if (!j || !(j.photos || []).length) { toast('Add before or after photos to a job first. Then you can post it.'); return; }
+  postJob = j;
+  const list = byKind(j.photos), before = list.filter(p => p.kind !== 'after'), after = list.filter(p => p.kind === 'after');
+  postSel = [before[0], after[after.length - 1]].filter(Boolean).map(p => p.id);
+  if (!postSel.length) postSel = [list[0].id];
+  $("#postFor").textContent = [j.vehicle, j.serviceName, dayLabel(j.date)].filter(Boolean).join(' · ');
+  $('#postText').value = postCaption(j);
+  $('#postCombo').checked = true;
+  $('#postLinks').innerHTML = socialLinksHtml() ? '<h3 class="sp">Your pages</h3>' + socialLinksHtml() : '<p class="muted small">Add your Instagram, Facebook and TikTok under More, Social media, to open them from here.</p>';
+  renderPostPics(); openSheet('#postSheet');
+}
+function renderPostPics() {
+  const j = postJob; if (!j) return;
+  const list = byKind(j.photos), sel = new Set(postSel);
+  $('#postPics').innerHTML = list.map(p => `<button type="button" class="ppick${sel.has(p.id) ? ' on' : ''}" data-ppick="${esc(p.id)}" aria-pressed="${sel.has(p.id)}"><img data-phid="${esc(p.id)}" alt=""><span>${p.kind === 'after' ? 'After' : 'Before'}</span><i>${sel.has(p.id) ? postSel.indexOf(p.id) + 1 : ''}</i></button>`).join('');
+  fillThumbs($('#postPics'));
+  const chosen = list.filter(p => sel.has(p.id)), both = chosen.some(p => p.kind === 'after') && chosen.some(p => p.kind !== 'after');
+  $('#postComboRow').hidden = !both;
+  preparePost();
+}
+function togglePostPic(id) {
+  postSel = postSel.includes(id) ? postSel.filter(x => x !== id) : [...postSel, id];
+  renderPostPics();
+}
+const dataToFile = (data, name) => { const bin = atob(data.split(',')[1]), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new File([u8], name, { type: 'image/jpeg' }); };
+const imgFrom = src => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+/* one tall picture: before on top, after below, each cropped to fill its half */
+async function comboImage(beforeData, afterData) {
+  const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
+  const x = c.getContext && c.getContext('2d'); if (!x) return null;
+  const [a, b] = await Promise.all([imgFrom(beforeData), imgFrom(afterData)]);
+  const half = 675;
+  [[a, 0, 'BEFORE'], [b, half, 'AFTER']].forEach(([im, top, label]) => {
+    const k = Math.max(1080 / im.naturalWidth, half / im.naturalHeight), w = im.naturalWidth * k, h = im.naturalHeight * k;
+    x.save(); x.beginPath(); x.rect(0, top, 1080, half); x.clip(); x.drawImage(im, (1080 - w) / 2, top + (half - h) / 2, w, h); x.restore();
+    x.font = '800 44px system-ui, -apple-system, sans-serif'; const tw = x.measureText(label).width;
+    x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(28, top + 28, tw + 48, 70); x.fillStyle = '#fff'; x.fillText(label, 52, top + 79);
+  });
+  x.fillStyle = '#fff'; x.fillRect(0, half - 3, 1080, 6);
+  const name = S.settings.biz.name || 'Spring Cleaning';
+  x.font = '700 34px system-ui, -apple-system, sans-serif'; const nw = x.measureText(name).width;
+  x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(1080 - nw - 76, 1350 - 98, nw + 48, 66); x.fillStyle = '#fff'; x.fillText(name, 1080 - nw - 52, 1350 - 52);
+  return c.toDataURL('image/jpeg', 0.86);
+}
+/* Safari only opens the share sheet right after a tap, so the files are made ahead of time */
+async function preparePost() {
+  const n = ++postBuild, j = postJob; postFiles = null;
+  const go = $('#postGo'); go.disabled = !postSel.length; go.textContent = postSel.length ? 'Getting photos ready…' : 'Pick a photo';
+  if (!postSel.length) return;
+  const slug = (j.vehicle || 'car').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+  const recs = (await Promise.all(postSel.map(phGet))).filter(Boolean);
+  if (n !== postBuild) return;
+  const files = recs.map((r, i) => dataToFile(r.data, `spring-cleaning-${slug}-${r.kind}-${i + 1}.jpg`));
+  const before = recs.find(r => r.kind !== 'after'), after = [...recs].reverse().find(r => r.kind === 'after');
+  if ($('#postCombo').checked && before && after) {
+    try { const d = await comboImage(before.data, after.data); if (d) files.unshift(dataToFile(d, `spring-cleaning-${slug}-before-and-after.jpg`)); } catch (e) {}
+  }
+  if (n !== postBuild) return;
+  postFiles = files; go.disabled = false; go.textContent = 'Share ' + plural(files.length, 'photo', 'photos');
+}
+async function copyText(t) { try { await navigator.clipboard.writeText(t); return true; } catch (e) { return false; } }
+async function postShare() {
+  if (!postFiles) return;
+  const text = $('#postText').value.trim(), copied = copyText(text);
+  try {
+    if (navigator.canShare && navigator.canShare({ files: postFiles })) { await navigator.share({ files: postFiles, text }); toast(await copied ? 'Caption copied. Paste it in your post if the app left it out.' : 'Shared.'); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  postFiles.forEach((f, i) => setTimeout(() => { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }, i * 400));
+  toast((await copied ? 'Caption copied. ' : '') + 'This browser can\'t share photos, so they were saved instead.');
+}
+async function postCopy() { toast(await copyText($('#postText').value.trim()) ? 'Caption copied.' : 'Press and hold the caption to copy it.'); }
 /* backups and storage */
 async function photosForBackup() {
   const keep = usedPhotoIds();
@@ -2311,6 +2415,8 @@ const IC = {
   plus: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
   cart: '<path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.8a1 1 0 0 0 1-.8L20 7H6.2"/><circle cx="9.5" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
   box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  share: '<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>',
   cal: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   calplus: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M12 12.5v5M9.5 15h5"/>',
   paste: '<path d="M9 3.5h6v3H9z"/><path d="M15 5h3v15H6V5h3M9 12h6M9 16h4"/>',
@@ -2334,6 +2440,7 @@ const SC = {
   taxes: { n: 'Taxes', i: 'tax', sub: () => { const n = taxNumbers(thisYear()); return n.aim ? money(n.put) + ' of ' + money(n.aim) + ' put away' : 'Miles and tax money'; }, go: () => { taxYear = thisYear(); goView('money', '#taxBlock'); } },
   miles: { n: 'Log a drive', i: 'road', sub: () => { const m = sum(milesLog(thisYear()), x => x.miles); return m ? milesText(m) + ' this year' : 'Supply runs and quotes'; }, go: () => openDrive() },
   setAside: { n: 'Set money aside', i: 'plus', sub: () => 'Add to savings', go: () => openSaving() },
+  post: { n: 'Post to social', i: 'share', sub: () => { const j = latestPhotoJob(); return j ? (j.vehicle || 'Latest job') + ' photos' : 'Add job photos first'; }, go: () => openPost() },
   shopping: { n: 'Shopping list', i: 'cart', sub: () => { const n = toGet().length; return n ? n + ' to get' : 'Nothing to get'; }, go: () => openStock('get') },
   stock: { n: 'Stock', i: 'box', sub: () => { if (!S.supplies.length) return 'Set it up'; const low = S.supplies.filter(isLow).length; return low ? low + ' running low' : plural(S.supplies.filter(s => s.own).length, 'thing', 'things') + ' on hand'; }, go: () => openStock('have') },
   upcoming: { n: 'Coming up', i: 'cal', sub: () => { const b = nextBooking(); return b ? 'Next: ' + dayLabel(b.date) : 'Nothing booked'; }, go: () => { jobKind = 'up'; goView('jobs'); } },
@@ -2348,6 +2455,11 @@ const SC = {
   clients: { n: 'Clients', i: 'people', sub: () => { const d = dueClients().length; return d ? d + ' due for a visit' : plural(S.clients.length, 'client', 'clients'); }, go: () => goView('clients') },
   expense: { n: 'Add an expense', i: 'receipt', sub: () => 'Gas, supplies, gear', go: () => openExpense() },
   money: { n: 'Earnings', i: 'bars', sub: () => 'Weeks and months', go: () => goView('money') },
+  jobs: { n: 'Jobs', i: 'doc', sub: () => plural(S.jobs.length, 'job', 'jobs') + ' logged', go: () => { jobKind = 'done'; goView('jobs'); } },
+  docs: { n: 'Invoices and quotes', i: 'doc', sub: () => plural(S.docs.length, 'document', 'documents'), go: () => goView('docs') },
+  build: { n: 'Build list', i: 'box', sub: () => { const i = LEVELS.findIndex(l => levelDone(l) < l.items.length); return i < 0 ? 'Every level done' : LEVELS[i].name; }, go: () => openStock('up') },
+  settings: { n: 'Business details', i: 'gear', sub: () => 'Prices, social, reminders', go: () => goView('more') },
+  restore: { n: 'Restore a backup', i: 'save', sub: () => 'From a backup file', go: () => goView('more', '#importFile') },
   backup: { n: 'Save a backup', i: 'save', sub: () => { const d = S.settings.lastBackup ? Math.floor((Date.now() - new Date(S.settings.lastBackup)) / 864e5) : null; return d === null ? 'Not saved yet' : d === 0 ? 'Saved today' : 'Last one ' + plural(d, 'day', 'days') + ' ago'; }, go: () => exportJson() }
 };
 const SC_ORDER = Object.keys(SC);
@@ -2367,6 +2479,59 @@ function jumpTo() {
   window.scrollTo({ top: Math.max(0, top), behavior: moving() ? 'smooth' : 'auto' });
   const card = el.closest('.card') || el;
   card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); setTimeout(() => card.classList.remove('flash'), 1600);
+}
+
+/* ---------- 1.14 Home as the hub ----------
+   The bottom bar is Home, Jobs and Find. Every tool lives on Home in a group, and Find searches tools, clients and jobs.
+   Pages opened from Home show a "‹ Home" button at the top. */
+const HUB = [
+  ['Work', ['jobs', 'upcoming', 'timer', 'checklist', 'booking', 'paste', 'desk']],
+  ['Clients and billing', ['clients', 'client', 'quote', 'invoice', 'unpaid', 'docs']],
+  ['Money', ['money', 'savings', 'setAside', 'expense', 'miles', 'taxes']],
+  ['Supplies', ['stock', 'shopping', 'build']],
+  ['Share', ['post']],
+  ['Settings', ['settings', 'backup', 'restore']]
+];
+const hubGroupOf = k => (HUB.find(([, l]) => l.includes(k)) || ['Other'])[0];
+function hubTile(k, i) {
+  const s = SC[k], desk = k === 'desk' && safeUrl(S.settings.biz.desk);
+  const inner = `${scIcon(k)}<b>${esc(s.n)}</b><span>${esc(s.sub())}</span>`;
+  return desk ? `<a class="hubt" style="--i:${i}" href="${esc(desk)}" target="_blank" rel="noopener">${inner}</a>` : `<button type="button" class="hubt" style="--i:${i}" data-sc="${k}">${inner}</button>`;
+}
+function renderHub() {
+  const el = $('#hub'); if (!el) return;
+  const shut = S.settings.hubShut || [];
+  let i = 0;
+  const h = HUB.map(([g, keys]) => { const open = !shut.includes(g);
+    return `<section class="hubg${open ? '' : ' shut'}"><button type="button" class="hubh" data-act="hubToggle" data-g="${esc(g)}" aria-expanded="${open}"><h2>${esc(g)}</h2><span class="muted small">${keys.length}</span><i aria-hidden="true">›</i></button>` +
+      (open ? `<div class="hubgrid">${keys.map(k => hubTile(k, i++)).join('')}</div>` : '') + `</section>`; }).join('');
+  if (el._h !== h) { el.innerHTML = h; el._h = h; }
+}
+function hubToggle(g) {
+  const shut = new Set(S.settings.hubShut || []); shut.has(g) ? shut.delete(g) : shut.add(g);
+  S.settings.hubShut = [...shut]; persist(); renderHub();
+}
+/* Find: tools first, then clients, then a jobs search */
+const findNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const FIND_ALSO = { jobs: 'history done list', upcoming: 'bookings schedule calendar', checklist: 'car parts dirt', paste: 'booking desk import', docs: 'invoices quotes list', unpaid: 'owed money', money: 'earnings income weeks months report', savings: 'goal move', setAside: 'savings', expense: 'gas receipt cost', miles: 'mileage drive', taxes: 'tax irs set aside', stock: 'supplies inventory chemicals', shopping: 'buy list to get', build: 'starter kit upgrades boss products', post: 'instagram facebook tiktok social photos share', settings: 'more business details prices services social review reminder', backup: 'save export', restore: 'import backup file', timer: 'clock start stop', client: 'new customer', clients: 'customers people' };
+function openFind() { $('#findQ').value = ''; renderFind(); openSheet('#findSheet'); setTimeout(() => { try { $('#findQ').focus(); } catch (e) {} }, 60); }
+function renderFind() {
+  const q = findNorm($('#findQ').value.trim());
+  const tools = SC_ORDER.filter(k => !q || findNorm(SC[k].n + ' ' + hubGroupOf(k) + ' ' + (FIND_ALSO[k] || '')).includes(q));
+  const row = (k) => { const s = SC[k], desk = k === 'desk' && safeUrl(S.settings.biz.desk), inner = `${scIcon(k)}<b>${esc(s.n)}</b><span class="muted small">${esc(hubGroupOf(k))} · ${esc(s.sub())}</span>`;
+    return desk ? `<a class="findrow" href="${esc(desk)}" target="_blank" rel="noopener">${inner}</a>` : `<button type="button" class="findrow" data-sc="${k}">${inner}</button>`; };
+  let h = tools.length ? `<h3 class="sp">Tools</h3>` + tools.map(row).join('') : '';
+  if (q) {
+    const cl = S.clients.filter(c => findNorm([c.name, c.phone, ...(c.vehicles || []).map(v => v.desc)].join(' ')).includes(q)).slice(0, 8);
+    if (cl.length) h += `<h3 class="sp">Clients</h3>` + cl.map(c => `<button type="button" class="findrow" data-client="${esc(c.id)}"><svg viewBox="0 0 24 24" aria-hidden="true">${IC.people}</svg><b>${esc(c.name)}</b><span class="muted small">${esc((c.vehicles || []).map(v => v.desc).join(', ') || c.phone || 'Client')}</span></button>`).join('');
+    const nj = S.jobs.filter(j => findNorm([j.client, j.vehicle, j.serviceName, j.notes].join(' ')).includes(q)).length;
+    h += `<h3 class="sp">Jobs</h3><button type="button" class="findrow" data-act="findJobs"><svg viewBox="0 0 24 24" aria-hidden="true">${IC.doc}</svg><b>${nj ? 'See ' + plural(nj, 'job', 'jobs') : 'Search jobs'}</b><span class="muted small">for “${esc($('#findQ').value.trim())}”</span></button>`;
+  }
+  $('#findList').innerHTML = h || '<p class="muted">Nothing matches. Try another word.</p>';
+}
+function findJobs() {
+  const q = $('#findQ').value.trim(); closeSheet(); jobKind = 'done'; goView('jobs');
+  setTimeout(() => { $('#search').value = q; renderJobs(); }, 40);
 }
 function renderShortcuts() {
   const grid = $('#scGrid'); if (!grid) return;
@@ -2542,6 +2707,13 @@ document.addEventListener('click', async e => {
   else if (act === 'pvNext') { if (viewAt < viewList.length - 1) { viewAt++; drawViewer(); } }
   else if (act === 'pvClose') closeViewer();
   else if (act === 'pvShare') sharePhoto();
+  else if (act === 'openFind') openFind();
+  else if (act === 'findJobs') findJobs();
+  else if (act === 'goHome') goView('home');
+  else if (act === 'hubToggle') hubToggle(t.dataset.g);
+  else if (act === 'postJob') openPost(t.dataset.jid);
+  else if (act === 'postShare') postShare();
+  else if (act === 'postCopy') postCopy();
   else if (act === 'pvDel') removePhoto();
   else if (act === 'taxYear') { taxYear = t.dataset.y; renderTaxBlock(); }
   else if (act === 'newTax') openTax();
@@ -2667,7 +2839,9 @@ $('#lineRows').addEventListener('input', e => { const row = e.target.closest('[d
 $('#docForm').elements.discount.addEventListener('input', docTotalLive);
 $('#docForm').elements.client.addEventListener('input', refreshDocCars);
 $('#docForm').elements.date.addEventListener('change', e => { if (dform.kind === 'invoice' && !editingDoc) DF().due.value = e.target.value; });
-document.querySelectorAll('[data-biz]').forEach(i => i.addEventListener('input', () => { const k = i.dataset.biz; S.settings.biz[k] = k === 'quoteDays' ? (parseInt(i.value, 10) || 14) : i.value; persist(); }));
+document.querySelectorAll('[data-biz]').forEach(i => i.addEventListener('input', () => { const k = i.dataset.biz; S.settings.biz[k] = k === 'quoteDays' ? (parseInt(i.value, 10) || 14) : i.value; persist(); if (['ig', 'fb', 'tt', 'gb'].includes(k)) renderSocialLinks(); }));
+$('#postPics').addEventListener('click', e => { const b = e.target.closest('[data-ppick]'); if (b) togglePostPic(b.dataset.ppick); });
+$('#postCombo').addEventListener('change', preparePost);
 $('#carRows').addEventListener('input', e => { const row = e.target.closest('[data-carrow]'); const v = row && cars.find(x => x.id === row.dataset.carrow); if (v) v[e.target.dataset.cf] = e.target.value; });
 $('#carRows').addEventListener('change', e => { const row = e.target.closest('[data-carrow]'); const v = row && cars.find(x => x.id === row.dataset.carrow); if (v) v[e.target.dataset.cf] = e.target.value; });
 $('#jobForm').elements.client.addEventListener('input', refreshCars);
@@ -2675,6 +2849,8 @@ $('#clientSearch').addEventListener('input', renderClients);
 $('#serviceSel').addEventListener('change', refreshSheet);
 $('#jobForm').elements.amount.addEventListener('input', () => { if (!form.amountTouched) { form.amountTouched = true; refreshSheet(); } });
 $('#search').addEventListener('input', renderJobs);
+$('#findQ').addEventListener('input', renderFind);
+$('#findList').addEventListener('click', e => { if (e.target.closest('[data-sc],[data-client]') && openEl && openEl.id === 'findSheet') setTimeout(() => { if (openEl && openEl.id === 'findSheet') closeSheet(); }, 0); }, true);
 $('#priceEditor').addEventListener('input', onPriceInput);
 $('#addonEditor').addEventListener('input', onPriceInput);
 $('#goalInput').addEventListener('input', e => { S.settings.goal = num(e.target.value); persist(); });
