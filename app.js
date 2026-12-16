@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.12.0';
+const VERSION = '1.13.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -1460,7 +1460,37 @@ const UPGRADES = [
   ['pressure', 'Pressure washer and foam cannon', 'Faster, safer pre-wash on muddy cars. Needs water and power at the job.'],
   ['polisher', 'Dual action polisher', 'Only if you add paint correction or wax as a paid service.']
 ].map(([key, name, why]) => ({ key, name, why, kind: 'tool', unit: 'count', size: 0, low: 0, per: 0 }));
-const catOf = k => CATALOG.find(c => c.key === k) || UPGRADES.find(c => c.key === k);
+/* 1.13: things that only the build levels name */
+const EXTRAS = [
+  ['rags', 'Rags', 'towel', 'count', 'Fine for wheels, door jambs and dirty work. Use microfiber on glass, paint and the inside.'],
+  ['squeegee', 'Squeegees', 'tool', 'count', ''],
+  ['glasstowel', 'Glass towels (waffle weave)', 'towel', 'count', 'Kept just for glass, so windows dry without streaks.'],
+  ['detailbrush', 'Soft detail brushes (boar\'s hair)', 'tool', 'count', 'Dust out vents, seams and emblems without scratching.'],
+  ['gloves', 'Nitrile gloves', 'tool', 'count', 'Keeps wheel cleaner and degreaser off your hands.'],
+  ['leather', 'Leather cleaner and conditioner', 'chem', 'oz', 'For leather seats on full details.'],
+  ['canopy', 'Pop-up canopy for shade', 'tool', 'count', 'Products dry too fast in the Arizona sun. Shade keeps them working and keeps you cooler.'],
+  ['caddy', 'Supply caddy', 'tool', 'count', 'Carry the interior bottles and brushes to the car in one trip.'],
+  ['proext', 'Pro heated extractor (whole-car tank)', 'tool', 'count', 'A heated extractor with about a 4 gallon tank gets through a whole car without refilling.'],
+  ['bigair', 'Bigger compressor and air cleaning gun', 'tool', 'count', 'Blasts dirt out of seams, vents and seat tracks on heavy interiors.'],
+  ['trim', 'Trim restorer', 'chem', 'oz', 'Brings faded black plastic back after the Arizona sun.'],
+  ['power', 'Power: inverter first, then a generator', 'tool', 'count', 'So you never need the client\'s outlet. An inverter is quiet; a generator runs everything at once.'],
+  ['padkit', 'Polishing pads, compound and polish', 'tool', 'count', 'Goes with the polisher, for paid paint correction.'],
+  ['rig', 'Van or trailer, set up by job stage', 'tool', 'count', 'Everything in its own spot, heavy things low. One guide puts a full van setup at $3,000 to $8,000.']
+].map(([key, name, kind, unit, why]) => ({ key, name, kind, unit, why, size: unit === 'oz' ? 16 : 0, low: unit === 'oz' ? 4 : 0, per: 0 }));
+const catOf = k => CATALOG.find(c => c.key === k) || UPGRADES.find(c => c.key === k) || EXTRAS.find(c => c.key === k);
+/* the four build levels, from a starter kit to a full mobile rig. [key, note that replaces the usual why] */
+const LEVELS = [
+  { name: 'Starter kit', sub: 'Covers all three packages. Roughly $300 to $500, from typical prices.', items: [['vac'], ['rags'], ['drill', 'Stiff brushes for mats, carpet and tires, soft ones for seats. Keep them off paint.'], ['brushes'], ['squeegee'],
+    ['towels'], ['glasstowel'], ['detailbrush'], ['sprayers', 'Chemical-resistant ones, labeled for each cleaner.'], ['apc'], ['fabric'], ['glass'], ['protect'], ['soap', 'Rinseless works with no hose at the client.'], ['buckets'], ['mitt'], ['dryer'], ['wheel'], ['tire'], ['wheelbrush'], ['dressing'], ['sealant'], ['gloves']] },
+  { name: 'Level 2: first upgrades', sub: 'The biggest jump in how a car turns out.', items: [['extractor', 'A heated spot extractor pulls dirt and cleaner out of seats and carpet. Get this first.'],
+    ['air', 'If your old compressor\'s tank isn\'t rusty and it runs, an air hose and blow gun make it a vent blower for small jobs. If not, get a cordless blower.'], ['stain'], ['odor'], ['leather'], ['iron'], ['clay'], ['canopy'], ['caddy']] },
+  { name: 'Level 3: pro interior, faster outside', sub: 'Faster heavy interiors, and a quicker wash where there\'s water.', items: [['steamer', 'A canister steamer, to replace the handheld one that broke. Great on cup holders, vents and odors.'], ['proext'], ['bigair'], ['pressure', 'For jobs where the client has water and an outlet.'], ['trim']] },
+  { name: 'Boss build', sub: 'Fully self-contained: your own water and power, and paint correction to sell.', items: [['tank', 'A 50 to 100 gallon tank, pump and hose reel, so you never need the client\'s water.'], ['power'], ['polisher', 'So you can sell paint correction.'], ['padkit'], ['rig']] }
+];
+const levelOf = k => LEVELS.findIndex(l => l.items.some(([x]) => x === k));
+const levelDone = l => l.items.filter(([k]) => haveKey(k)).length;
+/* what Christian said on Dec 15, 10:29 PM: shop vac, rags, drill and drill brushes, some brushes, squeegees. Chemicals are old, so start fresh. */
+const HAVE13 = ['vac', 'rags', 'drill', 'brushes', 'squeegee'];
 const r1 = n => Math.round(n * 10) / 10;
 const amt = (s, n) => s.unit === 'oz' ? r1(n) + ' oz' : r1(n) + (r1(n) === 1 ? ' piece' : ' pieces');
 const supById = id => S.supplies.find(s => s.id === id);
@@ -1589,37 +1619,65 @@ function getRow(s) {
   const why = s.own ? `Low: ${amt(s, s.have)} left` : (c && c.why) || KINDS[s.kind];
   return `<div class="suprow"><button type="button" class="supname" data-sup="${esc(s.id)}"><b>${esc(s.name)}</b><span class="muted small">${esc(why)}</span></button><button type="button" class="sm" data-act="supGot" data-sid="${esc(s.id)}">Got it</button></div>`;
 }
-function upgradeRow(u, i) {
-  const s = supByKey(u.key), state = s ? (s.own ? '<span class="tag ok">Have it</span>' : '<span class="tag">On your list</span>') :
-    `<div class="mini"><button type="button" class="sm" data-act="upAdd" data-key="${u.key}">Add to list</button><button type="button" class="ghost sm" data-act="upHave" data-key="${u.key}">I have it</button></div>`;
-  return `<div class="uprow"><b>${i + 1}. ${esc(u.name)}</b><p class="muted small">${esc(u.why)}</p>${state}</div>`;
+function buildRow([key, note]) {
+  const u = catOf(key), s = supByKey(key), why = note || u.why;
+  const state = s ? (s.own ? '<span class="tag ok">Have it</span>' : '<span class="tag">On your list</span>') :
+    `<div class="mini"><button type="button" class="sm" data-act="upAdd" data-key="${key}">Add to list</button><button type="button" class="ghost sm" data-act="upHave" data-key="${key}">I have it</button></div>`;
+  return `<div class="uprow${s && s.own ? ' have' : ''}"><b>${esc(s ? s.name : u.name)}</b>${why ? `<p class="muted small">${esc(why)}</p>` : ''}${state}</div>`;
+}
+let buildLvl = -1;
+function renderBuild() {
+  if (buildLvl < 0) { const i = LEVELS.findIndex(l => levelDone(l) < l.items.length); buildLvl = i < 0 ? LEVELS.length - 1 : i; }
+  const l = LEVELS[buildLvl], done = levelDone(l), left = l.items.filter(([k]) => !supByKey(k)).length;
+  const set = S.settings.build13 ? '' : `<div class="autofill buildset"><b>Start from what you told me</b><p class="muted small" style="margin:4px 0 8px">Marks your shop vac, rags, drill, brushes and squeegees as on hand, and puts fresh chemicals and the rest of the starter kit on your list. Anything you added yourself stays as it is.</p><button type="button" data-act="buildSet">Set my stock to this</button></div>`;
+  return set + `<div class="lvlchips" role="tablist">${LEVELS.map((x, i) => `<button type="button" data-lvl="${i}" class="${i === buildLvl ? 'on' : ''}"><b>${i === 3 ? 'Boss' : i ? 'Level ' + (i + 1) : 'Starter'}</b><span>${levelDone(x)}/${x.items.length}</span></button>`).join('')}</div>` +
+    `<div class="lvlhead"><h3>${esc(l.name)}</h3><p class="muted small">${esc(l.sub)}</p><div class="lvlbar" aria-label="${done} of ${l.items.length} on hand"><i style="width:${(done / l.items.length * 100).toFixed(0)}%"></i></div><p class="small">${done === l.items.length ? 'You have everything in this level.' : `${done} of ${l.items.length} on hand.`}</p></div>` +
+    l.items.map(buildRow).join('') +
+    (left ? `<div class="docacts"><button type="button" class="ghost" data-act="lvlAdd">Add the other ${left} to my list</button></div>` : '');
+}
+function lvlAdd() {
+  const add = LEVELS[buildLvl].items.filter(([k]) => !supByKey(k)).map(([k]) => fromCat(catOf(k), false));
+  S.supplies.push(...add); persist(); render();
+  toast(`Added ${add.length} to To get.`, 'Undo', () => { S.supplies = S.supplies.filter(s => !add.includes(s)); persist(); render(); });
+}
+function buildSet() {
+  const before = S.supplies.map(s => ({ ...s, on: [...s.on] }));
+  let have = 0, get = 0;
+  LEVELS[0].items.forEach(([k]) => {
+    const own = HAVE13.includes(k), s = supByKey(k);
+    if (!s) { S.supplies.push(fromCat(catOf(k), own)); own ? have++ : get++; return; }
+    if (own) { if (!s.own) s.own = true; have++; }
+    else { s.own = false; if (s.unit === 'oz') s.have = 0; get++; }
+    s.updatedAt = now();
+  });
+  S.settings.build13 = true; buildLvl = 0; persist(); render();
+  toast(`${have} on hand, ${get} on your list.`, 'Undo', () => { S.supplies = before; delete S.settings.build13; persist(); render(); });
 }
 const fullMissing = () => missingFor(HBCar.PKG.full.parts, 'heavy').filter(k => !supByKey(k));
 function renderStock() {
   const get = toGet();
-  $('#supTabs').innerHTML = [['have', 'On hand'], ['get', 'To get' + (get.length ? ' (' + get.length + ')' : '')], ['up', 'Upgrades']].map(([k, n]) => `<button type="button" data-stab="${k}" class="${supTab === k ? 'on' : ''}">${n}</button>`).join('');
+  $('#supTabs').innerHTML = [['have', 'On hand'], ['get', 'To get' + (get.length ? ' (' + get.length + ')' : '')], ['up', 'Build']].map(([k, n]) => `<button type="button" data-stab="${k}" class="${supTab === k ? 'on' : ''}">${n}</button>`).join('');
   const wk = weekAhead(), wt = weekText(wk), wc = $('#weekCard');
   wc.hidden = !S.supplies.length;
   wc.innerHTML = S.supplies.length ? `<h3 style="margin:0">Next 7 days</h3><p class="${wt.warn ? 'warnline' : 'muted'}" style="margin:6px 0 0">${esc(wt.line)}</p>` +
     (Object.keys(wk.total).length ? `<ul class="uselist">${Object.entries(wk.total).map(([id, n]) => { const s = supById(id); return `<li><span>${esc(s.name)}</span><b class="${n > s.have ? 'neg' : ''}">needs ${esc(amt(s, n))}, have ${esc(amt(s, s.have))}</b></li>`; }).join('')}</ul><p class="muted small">Counted at medium dirt for each booking's package.</p>` : '') : '';
   const missing = fullMissing();
   let h = '';
-  if (!S.supplies.length) h = `<div class="empty">Nothing here yet.<br><br><button type="button" data-act="supSeed">Add what you told me you have, plus what the checklist needs</button><p class="muted small" style="margin:10px 0 0">You can change or delete any of it. The amounts are starting guesses.</p></div>`;
+  if (!S.supplies.length && supTab !== 'up') h = `<div class="empty">Nothing here yet.<br><br><button type="button" data-act="buildSet">Start from what you told me: shop vac, rags, drill, brushes and squeegees, plus the starter kit to get</button><br><br><button type="button" class="ghost" data-act="supSeed">Or add everything the checklist uses</button><p class="muted small" style="margin:10px 0 0">You can change or delete any of it. The amounts are starting guesses.</p></div>`;
   else if (supTab === 'have') {
     const mine = S.supplies.filter(s => s.own);
     h = (mine.length ? Object.entries(KINDS).map(([k, n]) => { const l = mine.filter(s => s.kind === k).sort((a, b) => a.name.localeCompare(b.name)); return l.length ? `<h4 class="suph">${esc(n)}</h4>${l.map(supRow).join('')}` : ''; }).join('')
       : '<div class="empty">Nothing marked as on hand yet.</div>') + `<div class="docacts"><button type="button" class="ghost" data-act="supAdd">Add a supply</button></div>`;
   } else if (supTab === 'get') {
-    const low = get.filter(s => s.own), buy = get.filter(s => !s.own), isUp = s => UPGRADES.some(u => u.key === s.key);
-    const order = s => { const i = CATALOG.findIndex(c => c.key === s.key); return i < 0 ? 99 : i; };
-    const first = buy.filter(s => !isUp(s)).sort((a, b) => order(a) - order(b)), ups = buy.filter(isUp);
+    const low = get.filter(s => s.own), buy = get.filter(s => !s.own);
+    const pos = s => { const i = levelOf(s.key); return i < 0 ? 999 : i * 100 + LEVELS[i].items.findIndex(([k]) => k === s.key); };
+    const groups = LEVELS.map((l, i) => [l.name, buy.filter(s => s.key && levelOf(s.key) === i).sort((a, b) => pos(a) - pos(b))]).concat([['Other things you added', buy.filter(s => !s.key || levelOf(s.key) < 0)]]).filter(([, l]) => l.length);
     h = (missing.length ? `<div class="autofill"><p class="muted small" style="margin:0 0 8px">${missing.length} ${missing.length === 1 ? 'thing the checklist steps use isn\'t' : 'things the checklist steps use aren\'t'} on hand or on this list.</p><button type="button" data-act="supFill">Add ${missing.length === 1 ? 'it' : 'them'} to the list</button></div>` : '') +
       (low.length ? '<h4 class="suph">Running low</h4>' + low.map(getRow).join('') : '') +
-      (first.length ? '<h4 class="suph">Get first: what the checklist needs</h4>' + first.map(getRow).join('') : '') +
-      (ups.length ? '<h4 class="suph">Upgrades you picked</h4>' + ups.map(getRow).join('') : '') +
+      groups.map(([n, l]) => `<h4 class="suph">${esc(n)}</h4>` + l.map(getRow).join('')).join('') +
       (get.length ? '' : missing.length ? '' : '<div class="empty">Nothing to get right now.</div>') +
       `<div class="docacts">${get.length ? '<button type="button" class="ghost" data-act="supCopy">Copy the list</button>' : ''}<button type="button" class="ghost" data-act="supAddGet">Add something</button></div>`;
-  } else h = `<p class="muted small" style="margin:12px 2px 0">Things that would make jobs faster or better, best first. Sort out the "Get first" list before these.</p>${UPGRADES.map(upgradeRow).join('')}`;
+  } else h = renderBuild();
   $('#supList').innerHTML = h;
 }
 function supChips() {
@@ -2404,11 +2462,12 @@ document.addEventListener('toggle', e => {
   if (d.open) ckOpen.add(d.dataset.sec); else ckOpen.delete(d.dataset.sec);
 }, true);
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-sup],[data-stab],[data-skind],[data-sown],[data-son],[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar],[data-sc],[data-drive],[data-taxset],[data-phview]');
+  const t = e.target.closest('[data-sup],[data-stab],[data-lvl],[data-skind],[data-sown],[data-son],[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar],[data-sc],[data-drive],[data-taxset],[data-phview]');
   if (!t) return;
   if (t.dataset.sc) { const sc = SC[t.dataset.sc]; if (sc) sc.go(); return; }
   if (t.dataset.sup) { openSupEdit(supById(t.dataset.sup)); return; }
   if (t.dataset.stab) { supTab = t.dataset.stab; renderStock(); return; }
+  if (t.dataset.lvl) { buildLvl = +t.dataset.lvl; renderStock(); return; }
   if (t.dataset.skind) { supKind = t.dataset.skind; const f = $('#supForm').elements; if (supKind !== 'chem' && !f.per.value) f.unit.value = 'count'; supChips(); return; }
   if (t.dataset.sown) { supOwn = t.dataset.sown === '1'; supChips(); return; }
   if (t.dataset.son) { const k = t.dataset.son; supOn = supOn.includes(k) ? supOn.filter(x => x !== k) : [...supOn, k]; supChips(); return; }
@@ -2487,6 +2546,8 @@ document.addEventListener('click', async e => {
   else if (act === 'supRefill') { const s = supById(t.dataset.sid); if (s) supRefill(s); }
   else if (act === 'supGot') { const s = supById(t.dataset.sid); if (s) supGot(s); }
   else if (act === 'upAdd' || act === 'upHave') upAdd(t.dataset.key, act === 'upHave');
+  else if (act === 'lvlAdd') lvlAdd();
+  else if (act === 'buildSet') buildSet();
   else if (act === 'deleteSup') { const s = editingSup; if (s && await confirmBox('Delete ' + s.name + '?', 'Delete')) { S.supplies = S.supplies.filter(x => x !== s); persist(); closeSheet(); render(); toast(s.name + ' deleted.'); } }
   else if (act === 'ckAllDone') setAllParts('green');
   else if (act === 'ckGoNext') goNext();
