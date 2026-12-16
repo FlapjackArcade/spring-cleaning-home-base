@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.10.0';
+const VERSION = '1.11.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -20,9 +20,9 @@ const now = () => new Date().toISOString();
 
 function freshState() {
   return {
-    v: 6, jobs: [], savings: [], clients: [], docs: [], bookings: [], expenses: [], checks: [], supplies: [],
+    v: 6, jobs: [], savings: [], clients: [], docs: [], bookings: [], expenses: [], checks: [], supplies: [], drives: [], taxSet: [],
     settings: {
-      goal: 500, weekStart: 1, lastBackup: null, remindDays: 3, nextInvoice: 1001, nextQuote: 1001, biz: { ...BIZ_DEFAULT }, shortcuts: ['savings', 'shopping', 'upcoming', 'quote'],
+      goal: 500, weekStart: 1, lastBackup: null, remindDays: 3, nextInvoice: 1001, nextQuote: 1001, biz: { ...BIZ_DEFAULT }, shortcuts: ['savings', 'shopping', 'upcoming', 'quote'], taxPct: 25, mileRates: {},
       services: DEFAULT_SERVICES.map(([name, a, b, c]) => ({ id: uid(), name, prices: { sedan: a, two: b, three: c } })),
       addons: DEFAULT_ADDONS.map(([name, price]) => ({ id: uid(), name, price }))
     }
@@ -116,7 +116,9 @@ function ensureClient(name, vehicle, size) {
 }
 /* Version 1.0 kept only a client name on each job. Build the client list from those names, keeping every job as it was. */
 function migrate(st) {
-  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= []; st.bookings ||= []; st.expenses ||= []; st.checks ||= []; st.supplies ||= [];
+  st.jobs ||= []; st.savings ||= []; st.clients ||= []; st.docs ||= []; st.bookings ||= []; st.expenses ||= []; st.checks ||= []; st.supplies ||= []; st.drives ||= []; st.taxSet ||= [];
+  if (st.settings.taxPct == null) st.settings.taxPct = 25;
+  if (!st.settings.mileRates || typeof st.settings.mileRates !== 'object' || Array.isArray(st.settings.mileRates)) st.settings.mileRates = {};
   st.checks.forEach(c => { if (!c.counted || typeof c.counted !== 'object' || Array.isArray(c.counted)) { try { c.counted = greenNow(c); } catch (e) { c.counted = {}; } } });
   if (st.settings.remindDays == null) st.settings.remindDays = 3;
   st.settings.biz = { ...BIZ_DEFAULT, ...(st.settings.biz || {}) };
@@ -304,6 +306,7 @@ function renderMoney() {
   for (let i = -5; i <= 0; i++) { const [m] = monthRange(i); const k = ymd(m).slice(0, 7); months.push([k, savedInMonth(k)]); }
   const allTime = sum(entries, e => e.amount);
   renderHourBlock();
+  renderTaxBlock();
   $('#savingsBlock').innerHTML = savingsSummary() + `
     <div class="kv" style="margin-top:14px"><div><small>Saved so far, all time</small><b>${money(allTime)}</b></div><div><small>Goal per month</small><b>${money(S.settings.goal || 0)}</b></div></div>
     <div class="rows">${months.map(([k, v]) => `<div><span>${esc(monthName(k, false))}</span><span>${money(v)}${S.settings.goal ? (v >= S.settings.goal ? ' ✓' : '') : ''}</span></div>`).reverse().join('')}</div>
@@ -391,8 +394,10 @@ function openJob(j, forClient) {
   f.saved.value = j && j.saved ? j.saved : '';
   f.notes.value = j ? j.notes || '' : '';
   setJobTime(jobMins(j));
+  f.miles.value = j && j.miles ? j.miles : '';
   const oneCar = !j && forClient && forClient.vehicles.length === 1 ? forClient.vehicles[0] : null;
-  form = { size: j ? j.size || 'sedan' : oneCar && oneCar.size ? oneCar.size : 'sedan', addons: j ? (j.addons || []).map(a => a.id) : [], method: j ? j.method || '' : '', amountTouched: !!j, fromTimer: false };
+  form = { size: j ? j.size || 'sedan' : oneCar && oneCar.size ? oneCar.size : 'sedan', addons: j ? (j.addons || []).map(a => a.id) : [], method: j ? j.method || '' : '', amountTouched: !!j, fromTimer: false, milesGuess: false };
+  if (!j) jobMilesGuess();
   $('#sheetTitle').textContent = j ? 'Edit job' : 'Log a job';
   $('#delJob').hidden = !j;
   const inv = j && S.docs.find(d => d.jobId === j.id && d.kind === 'invoice');
@@ -418,6 +423,7 @@ function saveJob(e) {
     amount: num(f.amount.value), tip: num(f.tip.value), method: form.method, saved: num(f.saved.value), notes: f.notes.value.trim()
   };
   const mins = Math.round(num(f.hrs.value) * 60 + num(f.mins.value)); if (mins > 0) j.minutes = mins;
+  const mi = mi1(num(f.miles.value)); if (mi > 0) j.miles = mi;
   const c = ensureClient(j.client, j.vehicle, j.size);
   if (c) { j.clientId = c.id; j.client = c.name; }
   let planNote = '';
@@ -1321,9 +1327,9 @@ async function exportJson() {
   if (ok) { S.settings.lastBackup = now(); persist(); render(); toast('Backup file ready. Keep it in Files or iCloud Drive.'); }
 }
 function exportCsv() {
-  const head = ['Date', 'Client', 'Vehicle', 'Size', 'Service', 'Add-ons', 'Amount', 'Tip', 'Total', 'Paid by', 'To savings', 'Minutes', 'Notes'];
+  const head = ['Date', 'Client', 'Vehicle', 'Size', 'Service', 'Add-ons', 'Amount', 'Tip', 'Total', 'Paid by', 'To savings', 'Minutes', 'Miles', 'Notes'];
   const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const rows = sortedJobs().reverse().map(j => [j.date, j.client, j.vehicle, sizeName(j.size), jobService(j), (j.addons || []).map(a => a.name).join('; '), j.amount, j.tip, total(j), j.method, j.saved, jobMins(j) || '', j.notes]);
+  const rows = sortedJobs().reverse().map(j => [j.date, j.client, j.vehicle, sizeName(j.size), jobService(j), (j.addons || []).map(a => a.name).join('; '), j.amount, j.tip, total(j), j.method, j.saved, jobMins(j) || '', j.miles || '', j.notes]);
   giveFile('home-base-jobs-' + stamp() + '.csv', [head, ...rows].map(r => r.map(q).join(',')).join('\n'), 'text/csv');
 }
 function exportClientsCsv() {
@@ -1371,9 +1377,12 @@ async function importFile(file) {
     dirt: Object.fromEntries(Object.entries(x.dirt && typeof x.dirt === 'object' && !Array.isArray(x.dirt) ? x.dirt : {}).filter(([k, v]) => HBCar.LABEL[k] && DIRT_KEYS.includes(v))),
     counted: x.counted && typeof x.counted === 'object' && !Array.isArray(x.counted) ? Object.fromEntries(Object.entries(x.counted).filter(([k, v]) => HBCar.LABEL[k] && DIRT_KEYS.includes(v))) : undefined })));
   const [supplies] = mergeList(S.supplies || [], (data.supplies || []).map(cleanSupply).filter(Boolean));
+  const [drives] = mergeList(S.drives || [], (data.drives || []).filter(x => clean(x) && typeof x.miles === 'number' && x.miles > 0));
+  const [taxSet] = mergeList(S.taxSet || [], (data.taxSet || []).filter(x => clean(x) && typeof x.amount === 'number'));
   checks.forEach(c => { c.used = Object.fromEntries(Object.entries(c.used && typeof c.used === 'object' && !Array.isArray(c.used) ? c.used : {}).filter(([k, v]) => typeof v === 'number' && Number.isFinite(v) && v > 0)); });
-  S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; S.expenses = expenses; S.checks = checks; S.supplies = supplies; migrate(S); fixNumbers();
+  S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; S.expenses = expenses; S.checks = checks; S.supplies = supplies; S.drives = drives; S.taxSet = taxSet; migrate(S); fixNumbers();
   if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, remindDays: Number.isFinite(Number(st.remindDays)) && st.remindDays !== null ? Number(st.remindDays) : S.settings.remindDays, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
+  if (empty && data.settings) { const p = Number(data.settings.taxPct); if (Number.isFinite(p) && p >= 0 && p <= 60) S.settings.taxPct = p; const mr = data.settings.mileRates; if (mr && typeof mr === 'object' && !Array.isArray(mr)) S.settings.mileRates = Object.fromEntries(Object.entries(mr).filter(([k, v]) => /^\d{4}$/.test(k) && typeof v === 'number' && v > 0 && v < 5)); }
   if (empty && data.settings && Array.isArray(data.settings.shortcuts)) S.settings.shortcuts = cleanShortcuts(data.settings.shortcuts);
   persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'}, ${ax} ${ax === 1 ? 'expense' : 'expenses'}${ak ? ', ' : ' and '}${as} savings ${as === 1 ? 'entry' : 'entries'}${ak ? ` and ${ak} car ${ak === 1 ? 'checklist' : 'checklists'}` : ''}.`);
 }
@@ -1724,6 +1733,175 @@ async function checkLive(manual) {
   freshStart();
 }
 
+/* ---------- 1.11 miles and taxes ----------
+   Business miles on each job and for other drives, money put aside for taxes, and a year summary for tax time.
+   These are estimates to plan with. The mileage rate and the set-aside percent can be changed on the Money tab. */
+const MILE_RATE = { 2024: 0.67, 2025: 0.70, 2026: 0.725 };
+let taxYear = null, editingDrive = null, editingTax = null;
+const yearOf = d => String(d || '').slice(0, 4);
+const thisYear = () => String(new Date().getFullYear());
+const mi1 = n => Math.round(n * 10) / 10;
+const milesText = n => { const v = mi1(n); return v.toLocaleString('en-US') + (v === 1 ? ' mile' : ' miles'); };
+function mileRate(y) {
+  const own = Number((S.settings.mileRates || {})[y]);
+  if (Number.isFinite(own) && own > 0) return { rate: own, own: true };
+  if (MILE_RATE[y]) return { rate: MILE_RATE[y], irs: true };
+  const ks = Object.keys(MILE_RATE).sort();
+  return { rate: MILE_RATE[ks[ks.length - 1]], guess: true };
+}
+function milesLog(y) {
+  return [
+    ...S.jobs.filter(j => j.miles > 0 && (!y || yearOf(j.date) === y)).map(j => ({ date: j.date, miles: j.miles, what: (jobService(j) || 'Job') + (j.client ? ' for ' + j.client : ''), job: j.id, at: j.createdAt || '' })),
+    ...S.drives.filter(d => d.miles > 0 && (!y || yearOf(d.date) === y)).map(d => ({ date: d.date, miles: d.miles, what: d.note || 'Business drive', drive: d.id, at: d.createdAt || '' }))
+  ].sort((a, b) => b.date.localeCompare(a.date) || b.at.localeCompare(a.at));
+}
+function taxYears() {
+  const ys = new Set([thisYear()]);
+  [...S.jobs, ...S.expenses, ...S.drives, ...S.taxSet].forEach(x => { const y = yearOf(x.date); if (/^\d{4}$/.test(y)) ys.add(y); });
+  return [...ys].sort().reverse();
+}
+function taxNumbers(y) {
+  const js = S.jobs.filter(j => yearOf(j.date) === y), xs = S.expenses.filter(x => yearOf(x.date) === y);
+  const earned = r2(sum(js, total)), tips = r2(sum(js, j => j.tip || 0));
+  const gas = r2(sum(xs.filter(x => x.category === 'Gas'), x => x.amount || 0)), other = r2(sum(xs.filter(x => x.category !== 'Gas'), x => x.amount || 0));
+  const miles = mi1(sum(milesLog(y), m => m.miles)), mr = mileRate(y), mileOff = r2(miles * mr.rate);
+  const profit = r2(Math.max(0, earned - other - mileOff)), pct = S.settings.taxPct ?? 25;
+  const put = r2(sum(S.taxSet.filter(t => yearOf(t.date) === y), t => t.amount || 0));
+  return { js, earned, tips, gas, other, miles, mr, mileOff, profit, pct, aim: r2(profit * pct / 100), put, noMiles: js.filter(j => !(j.miles > 0)).length };
+}
+function nextTaxDate() {
+  const t = today(), y = new Date().getFullYear();
+  return [[y, 1], [y, 4], [y, 6], [y, 9], [y + 1, 1]].map(([a, m]) => ymd(new Date(a, m - 1, 15))).find(d => d >= t);
+}
+const cents = v => (Math.round(v * 1000) / 10) + '¢';
+function renderTaxBlock() {
+  const el = $('#taxBlock'); if (!el) return;
+  const ys = taxYears(); if (!taxYear || !ys.includes(taxYear)) taxYear = ys[0];
+  const n = taxNumbers(taxYear), pct = n.aim ? Math.min(100, n.put / n.aim * 100) : 0, cur = taxYear === thisYear();
+  const rateLine = n.mr.own ? `You set ${cents(n.mr.rate)} a mile for ${taxYear}.` : n.mr.irs ? `${cents(n.mr.rate)} a mile is the IRS business rate for ${taxYear}.` : `This uses ${cents(n.mr.rate)} a mile until you enter the IRS rate for ${taxYear}.`;
+  let aimLine;
+  if (!n.earned) aimLine = cur ? 'Log jobs and this shows how much to put away for taxes.' : 'No jobs logged in ' + taxYear + '.';
+  else if (!n.aim) aimLine = 'Your expenses and miles cover what you earned, so there is nothing to put away yet.';
+  else if (n.put >= n.aim) aimLine = `You've put away enough to cover ${n.pct}% of ${cur ? 'this year\'s' : taxYear + '\'s'} profit.`;
+  else aimLine = `Put away about ${money(n.aim - n.put)} more to cover ${n.pct}% of the profit.`;
+  const log = milesLog(taxYear), nd = cur && nextTaxDate();
+  const ts = S.taxSet.filter(t => yearOf(t.date) === taxYear).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  el.innerHTML = `<div class="save-top"><h3 style="margin:0">Miles and taxes</h3>${ys.length > 1 ? `<div class="chips yearchips">${ys.map(y => `<button type="button" class="chip${y === taxYear ? ' on' : ''}" data-act="taxYear" data-y="${y}">${y}</button>`).join('')}</div>` : `<strong>${taxYear}</strong>`}</div>
+    <div class="kv" style="margin-top:10px"><div><small>Earned, tips included</small><b>${money(n.earned)}</b></div><div><small>Expenses, not gas</small><b>${money(n.other)}</b></div>
+    <div><small>Business miles</small><b>${mi1(n.miles).toLocaleString('en-US')}</b></div><div><small>Mileage write-off</small><b>${money(n.mileOff)}</b></div>
+    <div class="keep"><small>Profit to plan taxes on</small><b>${money(n.profit)}</b></div><div><small>Put away for taxes</small><b>${money(n.put)}</b></div></div>
+    <div class="save-top" style="margin-top:12px"><span class="muted small">Set aside ${n.pct}% of profit</span><strong class="small">${money(n.put)} of ${money(n.aim)}</strong></div>
+    <div class="progress tax" role="progressbar" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
+    <p class="muted small" style="margin:6px 0 0">${esc(aimLine)}</p>
+    ${n.noMiles ? `<p class="muted small" style="margin:6px 0 0">${plural(n.noMiles, 'job', 'jobs')} in ${taxYear} ${n.noMiles === 1 ? 'has' : 'have'} no miles yet. Open a job to add its miles.</p>` : ''}
+    ${nd ? `<p class="muted small" style="margin:6px 0 0">Estimated tax payments are usually due around Jan 15, Apr 15, Jun 15 and Sep 15. The next one is around ${esc(shortDate(nd))}.</p>` : ''}
+    <div class="btnrow"><button data-act="newTax">Put money aside for taxes</button><button class="ghost" data-act="newDrive">Log a drive</button></div>
+    ${ts.length ? `<div class="list" style="margin-top:10px">${ts.slice(0, 4).map(taxRow).join('')}</div>` : ''}
+    <div class="taxset"><label class="field tight"><span>Mileage rate for ${taxYear} (¢)</span><input id="mileRateIn" type="number" inputmode="decimal" min="0" step="0.5" value="${Math.round(n.mr.rate * 1000) / 10}"></label>
+      <label class="field tight"><span>Set aside (% of profit)</span><input id="taxPctIn" type="number" inputmode="numeric" min="0" max="60" step="1" value="${n.pct}"></label></div>
+    <p class="muted small" style="margin:4px 0 0">${esc(rateLine)}</p>
+    ${log.length ? `<h3 class="sp">Mileage log</h3><div class="list">${log.slice(0, 8).map(m => `<button class="job" ${m.job ? `data-job="${esc(m.job)}"` : `data-drive="${esc(m.drive)}"`}><b>${esc(m.what)}</b><span class="amt">${esc(milesText(m.miles))}</span><span class="sub">${esc(shortDate(m.date))}</span></button>`).join('')}</div>${log.length > 8 ? `<p class="muted small" style="margin:6px 0 0">${log.length - 8} more in the mileage log file.</p>` : ''}` : `<div class="empty" style="margin-top:12px">No miles in ${taxYear} yet. Add miles on each job, and log supply runs with Log a drive.</div>`}
+    <div class="btnrow"><button class="ghost" data-act="exportMilesCsv">Mileage log file</button><button class="ghost" data-act="exportTaxCsv">${taxYear} summary file</button></div>
+    <p class="muted small" style="margin:8px 0 0">Gas isn't counted as an expense here, because the mileage rate already covers gas. These numbers are estimates to plan with, not tax advice. A tax preparer can tell you what you actually owe.</p>`;
+}
+function setTaxInputs(e) {
+  if (e.target.id === 'mileRateIn') {
+    const v = num(e.target.value), rate = Math.round(v * 10) / 1000; S.settings.mileRates ||= {};
+    if (v > 0 && rate !== MILE_RATE[taxYear]) S.settings.mileRates[taxYear] = rate; else delete S.settings.mileRates[taxYear];
+  } else if (e.target.id === 'taxPctIn') {
+    const v = parseInt(e.target.value, 10); S.settings.taxPct = Number.isFinite(v) && v >= 0 ? Math.min(v, 60) : 25;
+  } else return;
+  persist(); renderTaxBlock();
+}
+
+/* other business drives: supply runs, driving out to quote a car */
+function openDrive(d) {
+  editingDrive = d || null;
+  const f = $('#driveForm').elements;
+  f.date.value = d ? d.date : today(); f.miles.value = d ? d.miles : ''; f.note.value = d ? d.note || '' : '';
+  $('#driveTitle').textContent = d ? 'Edit drive' : 'Log a drive';
+  $('#delDrive').hidden = !d;
+  openSheet('#driveSheet');
+}
+function saveDrive(e) {
+  e.preventDefault();
+  const f = $('#driveForm').elements, m = mi1(num(f.miles.value));
+  if (!(m > 0)) { f.miles.focus(); return; }
+  const old = editingDrive;
+  const d = { id: old ? old.id : uid(), createdAt: old ? old.createdAt : now(), updatedAt: now(), date: f.date.value || today(), miles: m, note: f.note.value.trim() };
+  if (old) S.drives[S.drives.findIndex(x => x.id === d.id)] = d; else S.drives.push(d);
+  persist(); closeSheet(); render(); toast(old ? 'Drive updated' : 'Logged ' + milesText(m));
+}
+function deleteDrive() {
+  const d = editingDrive; if (!d) return;
+  S.drives = S.drives.filter(x => x.id !== d.id); persist(); closeSheet(); render();
+  toast('Drive deleted', 'Undo', () => { S.drives.push(d); persist(); render(); });
+}
+
+/* money put away for taxes, kept apart from the savings goal */
+function openTax(t) {
+  editingTax = t || null;
+  const f = $('#taxForm').elements;
+  f.date.value = t ? t.date : today(); f.amount.value = t ? t.amount : ''; f.note.value = t ? t.note || '' : '';
+  if (!t) { const n = taxNumbers(thisYear()); f.amount.placeholder = n.aim > n.put ? String(r2(n.aim - n.put)) : '0'; }
+  $('#delTax').hidden = !t;
+  openSheet('#taxSheet');
+}
+function saveTax(e) {
+  e.preventDefault();
+  const f = $('#taxForm').elements, amt = num(f.amount.value);
+  if (!amt) { f.amount.focus(); return; }
+  const old = editingTax;
+  const t = { id: old ? old.id : uid(), createdAt: old ? old.createdAt : now(), updatedAt: now(), date: f.date.value || today(), amount: amt, note: f.note.value.trim() };
+  if (old) S.taxSet[S.taxSet.findIndex(x => x.id === t.id)] = t; else S.taxSet.push(t);
+  persist(); closeSheet(); render(); toast(old ? 'Updated' : 'Put away ' + money(amt) + ' for taxes');
+}
+function deleteTax() {
+  const t = editingTax; if (!t) return;
+  S.taxSet = S.taxSet.filter(x => x.id !== t.id); persist(); closeSheet(); render();
+  toast('Entry deleted', 'Undo', () => { S.taxSet.push(t); persist(); render(); });
+}
+function taxRow(t) {
+  return `<button class="job" data-taxset="${esc(t.id)}"><b>${esc(t.note || 'For taxes')}</b><span class="amt">${money(t.amount || 0)}</span><span class="sub">${esc(shortDate(t.date))}</span></button>`;
+}
+
+/* new job: guess the miles from this client's last job */
+function jobMilesGuess() {
+  if (editingJob) return;
+  const f = F(); if (f.miles.value && !form.milesGuess) return;
+  const c = clientByName(f.client.value), last = c && sortedJobs().find(j => j.clientId === c.id && j.miles > 0);
+  f.miles.value = last ? last.miles : ''; form.milesGuess = !!last;
+}
+function wrapMiles() {
+  const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id), inp = $('#wrapMilesIn'); if (!j || !inp) return;
+  const m = mi1(num(inp.value)); if (!(m > 0)) { inp.focus(); return; }
+  j.miles = m; j.updatedAt = now(); persist(); renderWrap(); render(); toast('Added ' + milesText(m) + ' to this job');
+}
+
+/* files for tax time */
+function csvOut(name, head, rows) {
+  const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  giveFile(name, [head, ...rows].map(r => r.map(q).join(',')).join('\n'), 'text/csv');
+}
+function exportMilesCsv() {
+  const y = taxYear || thisYear(), rows = milesLog(y).reverse().map(m => [m.date, m.miles, m.what]), r = mileRate(y);
+  csvOut('home-base-miles-' + y + '.csv', ['Date', 'Miles', 'What for'], [...rows, [], ['Total', mi1(sum(rows, x => x[1])), ''], ['Rate per mile', r.rate, r.irs ? 'IRS business rate' : 'Rate you entered'], ['Mileage write-off', r2(mi1(sum(rows, x => x[1])) * r.rate), '']]);
+}
+function exportTaxCsv() {
+  const y = taxYear || thisYear(), n = taxNumbers(y), cats = ['Supplies', 'Equipment', 'Fees', 'Other'];
+  const head = ['Month', 'Earned', 'Tips', ...cats, 'Gas (the mileage rate covers this)', 'Miles'];
+  const rows = [];
+  for (let m = 1; m <= 12; m++) {
+    const k = y + '-' + String(m).padStart(2, '0'), js = S.jobs.filter(j => monthKey(j.date) === k), xs = S.expenses.filter(x => monthKey(x.date) === k);
+    const xc = c => r2(sum(xs.filter(x => (EXP_CATS.includes(x.category) ? x.category : 'Other') === c), x => x.amount || 0));
+    rows.push([new Date(+y, m - 1, 1).toLocaleDateString('en-US', { month: 'long' }), r2(sum(js, total)), r2(sum(js, j => j.tip || 0)), ...cats.map(xc), xc('Gas'), mi1(sum(milesLog(y).filter(x => monthKey(x.date) === k), x => x.miles))]);
+  }
+  const col = i => r2(sum(rows, r => r[i]));
+  rows.push(['Total', ...head.slice(1).map((_, i) => i === head.length - 2 ? mi1(sum(rows, r => r[i + 1])) : col(i + 1))], []);
+  rows.push(['Rate per mile', n.mr.rate], ['Mileage write-off', n.mileOff], ['Profit estimate (earned minus expenses other than gas, minus the mileage write-off)', n.profit], ['Put away for taxes', n.put]);
+  csvOut('home-base-taxes-' + y + '.csv', head, rows);
+}
+
 /* ---------- 1.10 finish a job ----------
    A job timer you start when you pull up, and one screen after you save the job:
    what it paid per hour, when they should come back, and a review text to send. */
@@ -1801,7 +1979,9 @@ function renderWrap() {
   $('#wrapTop').innerHTML = `<div class="wrapsum"><small>${esc(j.client || 'Job')}${j.vehicle ? ' · ' + esc(j.vehicle) : ''}</small><strong>${money(total(j))}</strong><span>${j.tip ? 'Includes a ' + money(j.tip) + ' tip' : 'Paid'}${j.method ? ' · ' + esc(j.method) : ''}</span></div>
     <div class="kv wrapkv"><div><small>Time</small><b>${m ? hrsText(m) : 'Not timed'}</b></div><div><small>Per hour</small><b>${m ? money(rate) : '–'}</b></div></div>` +
     (m ? `<p class="muted small" style="margin:8px 2px 0">${sr ? `Your last ${sr.n} ${esc(jobService(j))} jobs averaged ${money(sr.rate)} an hour over ${hrsText(sr.mins)}. ` : ''}Gas and supplies come out of this. Money shows what you kept per hour after expenses.</p>`
-      : `<p class="muted small" style="margin:8px 2px 0">Start the job timer on Home next time, or add the time to this job, to see what it paid per hour.</p>`);
+      : `<p class="muted small" style="margin:8px 2px 0">Start the job timer on Home next time, or add the time to this job, to see what it paid per hour.</p>`) +
+    (j.miles > 0 ? `<p class="muted small" style="margin:8px 2px 0">${esc(milesText(j.miles))} driven, a ${money(r2(j.miles * mileRate(yearOf(j.date)).rate))} write-off at the mileage rate.</p>`
+      : `<div class="wrapmiles"><input id="wrapMilesIn" type="number" inputmode="decimal" min="0" step="0.1" placeholder="Miles for this job" aria-label="Miles for this job"><button type="button" class="ghost sm" data-act="wrapMiles">Add miles</button></div>`);
   let next = '';
   if (c) {
     const st = clientStats(c), booked = st.booked;
@@ -1875,6 +2055,8 @@ const IC = {
   receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
   bars: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   save: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  tax: '<circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/><path d="M18.5 5.5l-13 13"/>',
+  road: '<path d="M8.5 3L4 21M15.5 3L20 21M12 4v3M12 10.5v3M12 17v3"/>',
   car: '<path d="M5 17H3v-4l2.2-5.2A1.5 1.5 0 0 1 6.6 7h10.8a1.5 1.5 0 0 1 1.4.8L21 13v4h-2M3 13h18M9.5 17h5"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/>'
 };
 const plural = (n, a, b) => n + ' ' + (n === 1 ? a : b);
@@ -1882,6 +2064,8 @@ const nextBooking = () => activeBookings().filter(b => b.date >= today()).sort(b
 const SC = {
   savings: { n: 'Savings', i: 'coins', sub: () => { const g = S.settings.goal || 0, got = savedInMonth(ymd(new Date()).slice(0, 7)); return g ? money(got) + ' of ' + money(g) : money(got) + ' this month'; }, go: () => goView('money', '#savingsBlock') },
   timer: { n: 'Job timer', i: 'clock', sub: () => { const t = tmr(); return t ? (t.pausedAt ? 'Paused' : 'Running') + (t.client ? ' · ' + firstName(t.client) : '') : 'Start one when you pull up'; }, go: () => { if (tmr()) goView('home'); else startTimer(todaysNext()); } },
+  taxes: { n: 'Taxes', i: 'tax', sub: () => { const n = taxNumbers(thisYear()); return n.aim ? money(n.put) + ' of ' + money(n.aim) + ' put away' : 'Miles and tax money'; }, go: () => { taxYear = thisYear(); goView('money', '#taxBlock'); } },
+  miles: { n: 'Log a drive', i: 'road', sub: () => { const m = sum(milesLog(thisYear()), x => x.miles); return m ? milesText(m) + ' this year' : 'Supply runs and quotes'; }, go: () => openDrive() },
   setAside: { n: 'Set money aside', i: 'plus', sub: () => 'Add to savings', go: () => openSaving() },
   shopping: { n: 'Shopping list', i: 'cart', sub: () => { const n = toGet().length; return n ? n + ' to get' : 'Nothing to get'; }, go: () => openStock('get') },
   stock: { n: 'Stock', i: 'box', sub: () => { if (!S.supplies.length) return 'Set it up'; const low = S.supplies.filter(isLow).length; return low ? low + ' running low' : plural(S.supplies.filter(s => s.own).length, 'thing', 'things') + ' on hand'; }, go: () => openStock('have') },
@@ -2033,7 +2217,7 @@ document.addEventListener('toggle', e => {
   if (d.open) ckOpen.add(d.dataset.sec); else ckOpen.delete(d.dataset.sec);
 }, true);
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-sup],[data-stab],[data-skind],[data-sown],[data-son],[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar],[data-sc]');
+  const t = e.target.closest('[data-sup],[data-stab],[data-skind],[data-sown],[data-son],[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar],[data-sc],[data-drive],[data-taxset]');
   if (!t) return;
   if (t.dataset.sc) { const sc = SC[t.dataset.sc]; if (sc) sc.go(); return; }
   if (t.dataset.sup) { openSupEdit(supById(t.dataset.sup)); return; }
@@ -2053,6 +2237,8 @@ document.addEventListener('click', async e => {
   if (t.dataset.car) { const c = clientByName(F().client.value), v = c && c.vehicles.find(x => x.id === t.dataset.car); if (v) { F().vehicle.value = v.desc; if (v.size) form.size = v.size; refreshSheet(); } return; }
   if (t.dataset.save) { openSaving(S.savings.find(s => s.id === t.dataset.save)); return; }
   if (t.dataset.exp) { openExpense(S.expenses.find(x => x.id === t.dataset.exp)); return; }
+  if (t.dataset.drive) { const d = S.drives.find(x => x.id === t.dataset.drive); if (d) openDrive(d); return; }
+  if (t.dataset.taxset) { const x = S.taxSet.find(y => y.id === t.dataset.taxset); if (x) openTax(x); return; }
   if (t.dataset.ecat) { expCat = t.dataset.ecat; expChips(); return; }
   if (t.dataset.size) { form.size = t.dataset.size; refreshSheet(); return; }
   if (t.dataset.addonChip) { const id = t.dataset.addonChip; form.addons = form.addons.includes(id) ? form.addons.filter(x => x !== id) : [...form.addons, id]; refreshSheet(); return; }
@@ -2081,6 +2267,14 @@ document.addEventListener('click', async e => {
   else if (act === 'wrapBook') wrapBook();
   else if (act === 'wrapCopy') wrapCopy();
   else if (act === 'wrapInvoice') { const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); if (j) { closeSheet(); editingJob = j; invoiceFromJob(); } }
+  else if (act === 'wrapMiles') wrapMiles();
+  else if (act === 'taxYear') { taxYear = t.dataset.y; renderTaxBlock(); }
+  else if (act === 'newTax') openTax();
+  else if (act === 'newDrive') openDrive();
+  else if (act === 'deleteDrive') deleteDrive();
+  else if (act === 'deleteTax') { if (await confirmBox('Delete this tax money entry?', 'Delete')) deleteTax(); }
+  else if (act === 'exportMilesCsv') exportMilesCsv();
+  else if (act === 'exportTaxCsv') exportTaxCsv();
   else if (act === 'wrapEdit') { const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); if (j) { closeSheet(); openJob(j); } }
   else if (act === 'scAdd') scChange(l => { if (l.length < SC_MAX) l.push(t.dataset.key); });
   else if (act === 'scDel') scChange(l => { const i = l.indexOf(t.dataset.key); if (i >= 0) l.splice(i, 1); });
@@ -2175,6 +2369,11 @@ document.addEventListener('click', async e => {
 $('#jobForm').addEventListener('submit', saveJob);
 $('#saveForm').addEventListener('submit', saveSaving);
 $('#expForm').addEventListener('submit', saveExpense);
+$('#driveForm').addEventListener('submit', saveDrive);
+$('#taxForm').addEventListener('submit', saveTax);
+$('#taxBlock').addEventListener('change', setTaxInputs);
+$('#jobForm').elements.client.addEventListener('input', jobMilesGuess);
+$('#jobForm').elements.miles.addEventListener('input', () => { form.milesGuess = false; });
 $('#supForm').addEventListener('submit', saveSup);
 $('#remindDays').addEventListener('input', e => { const v = parseInt(e.target.value, 10); S.settings.remindDays = Number.isFinite(v) && v >= 0 ? Math.min(v, 30) : 3; persist(); });
 $('#clientForm').addEventListener('submit', saveClient);
