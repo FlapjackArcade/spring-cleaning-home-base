@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.8.2';
+const VERSION = '1.9.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -22,7 +22,7 @@ function freshState() {
   return {
     v: 6, jobs: [], savings: [], clients: [], docs: [], bookings: [], expenses: [], checks: [], supplies: [],
     settings: {
-      goal: 500, weekStart: 1, lastBackup: null, remindDays: 3, nextInvoice: 1001, nextQuote: 1001, biz: { ...BIZ_DEFAULT },
+      goal: 500, weekStart: 1, lastBackup: null, remindDays: 3, nextInvoice: 1001, nextQuote: 1001, biz: { ...BIZ_DEFAULT }, shortcuts: ['savings', 'shopping', 'upcoming', 'quote'],
       services: DEFAULT_SERVICES.map(([name, a, b, c]) => ({ id: uid(), name, prices: { sedan: a, two: b, three: c } })),
       addons: DEFAULT_ADDONS.map(([name, price]) => ({ id: uid(), name, price }))
     }
@@ -121,6 +121,7 @@ function migrate(st) {
   if (st.settings.remindDays == null) st.settings.remindDays = 3;
   st.settings.biz = { ...BIZ_DEFAULT, ...(st.settings.biz || {}) };
   st.settings.nextInvoice ||= 1001; st.settings.nextQuote ||= 1001;
+  if (!Array.isArray(st.settings.shortcuts)) st.settings.shortcuts = ['savings', 'shopping', 'upcoming', 'quote'];
   st.clients.forEach(c => { c.vehicles ||= []; });
   const before = S; S = st;
   st.jobs.forEach(j => {
@@ -188,7 +189,7 @@ function sortedJobs() { return [...S.jobs].sort((a, b) => b.date.localeCompare(a
 
 function renderHome() {
   const wk = jobsBetween(...weekRange()), mo = jobsBetween(...monthRange());
-  hello(); countUp($('#hWeek'), sum(wk, total)); $('#hWeekJobs').textContent = wk.length + (wk.length === 1 ? ' job' : ' jobs');
+  hello(); renderShortcuts(); countUp($('#hWeek'), sum(wk, total)); $('#hWeekJobs').textContent = wk.length + (wk.length === 1 ? ' job' : ' jobs');
   countUp($('#hMonth'), sum(mo, total)); $('#hMonthJobs').textContent = mo.length + (mo.length === 1 ? ' job' : ' jobs');
   const wr = weekRange(), mr = monthRange();
   if (expBetween(...wr).length) $('#hWeekJobs').textContent += ' · kept ' + moneyS(keptBetween(...wr));
@@ -347,7 +348,7 @@ function render() {
   $('#viewName').textContent = { home: 'Home base', jobs: 'Jobs', clients: 'Clients', docs: 'Invoices and quotes', money: 'Money', stock: 'Stock and shopping', more: 'More' }[view];
   ({ home: renderHome, jobs: renderJobs, clients: renderClients, docs: renderDocs, money: renderMoney, stock: renderStock, more: renderMore })[view]();
 }
-function route() { const h = location.hash.slice(1); view = VIEWS.includes(h) ? h : 'home'; render(); window.scrollTo(0, 0); enterView(view); }
+function route() { const h = location.hash.slice(1); view = VIEWS.includes(h) ? h : 'home'; render(); window.scrollTo(0, 0); enterView(view); if (pendingSel) requestAnimationFrame(jumpTo); }
 
 /* ---------- job sheet ---------- */
 const F = () => $('#jobForm').elements;
@@ -1366,6 +1367,7 @@ async function importFile(file) {
   checks.forEach(c => { c.used = Object.fromEntries(Object.entries(c.used && typeof c.used === 'object' && !Array.isArray(c.used) ? c.used : {}).filter(([k, v]) => typeof v === 'number' && Number.isFinite(v) && v > 0)); });
   S.jobs = jobs; S.savings = savings; S.docs = docs; S.bookings = bookings; S.expenses = expenses; S.checks = checks; S.supplies = supplies; migrate(S); fixNumbers();
   if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, remindDays: Number.isFinite(Number(st.remindDays)) && st.remindDays !== null ? Number(st.remindDays) : S.settings.remindDays, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
+  if (empty && data.settings && Array.isArray(data.settings.shortcuts)) S.settings.shortcuts = cleanShortcuts(data.settings.shortcuts);
   persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'}, ${ax} ${ax === 1 ? 'expense' : 'expenses'}${ak ? ', ' : ' and '}${as} savings ${as === 1 ? 'entry' : 'entries'}${ak ? ` and ${ak} car ${ak === 1 ? 'checklist' : 'checklists'}` : ''}.`);
 }
 
@@ -1715,6 +1717,96 @@ async function checkLive(manual) {
   freshStart();
 }
 
+/* ---------- 1.9 home shortcuts ----------
+   Tiles under the green card on Home that jump to a tab or open a form. You pick which ones show, and their order. */
+const SC_MAX = 6, SC_DEFAULT = ['savings', 'shopping', 'upcoming', 'quote'];
+const IC = {
+  coins: '<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v4c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 10v4c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-4M5 14v4c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-4"/>',
+  plus: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
+  cart: '<path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.8a1 1 0 0 0 1-.8L20 7H6.2"/><circle cx="9.5" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
+  box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
+  cal: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  calplus: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M12 12.5v5M9.5 15h5"/>',
+  paste: '<path d="M9 3.5h6v3H9z"/><path d="M15 5h3v15H6V5h3M9 12h6M9 16h4"/>',
+  out: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  doc: '<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  addp: '<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M18.5 7v6M15.5 10h6"/>',
+  people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.6c2 .6 3.2 2.4 3.5 5.4"/>',
+  receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  bars: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  save: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  car: '<path d="M5 17H3v-4l2.2-5.2A1.5 1.5 0 0 1 6.6 7h10.8a1.5 1.5 0 0 1 1.4.8L21 13v4h-2M3 13h18M9.5 17h5"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/>'
+};
+const plural = (n, a, b) => n + ' ' + (n === 1 ? a : b);
+const nextBooking = () => activeBookings().filter(b => b.date >= today()).sort(byWhen)[0] || null;
+const SC = {
+  savings: { n: 'Savings', i: 'coins', sub: () => { const g = S.settings.goal || 0, got = savedInMonth(ymd(new Date()).slice(0, 7)); return g ? money(got) + ' of ' + money(g) : money(got) + ' this month'; }, go: () => goView('money', '#savingsBlock') },
+  setAside: { n: 'Set money aside', i: 'plus', sub: () => 'Add to savings', go: () => openSaving() },
+  shopping: { n: 'Shopping list', i: 'cart', sub: () => { const n = toGet().length; return n ? n + ' to get' : 'Nothing to get'; }, go: () => openStock('get') },
+  stock: { n: 'Stock', i: 'box', sub: () => { if (!S.supplies.length) return 'Set it up'; const low = S.supplies.filter(isLow).length; return low ? low + ' running low' : plural(S.supplies.filter(s => s.own).length, 'thing', 'things') + ' on hand'; }, go: () => openStock('have') },
+  upcoming: { n: 'Coming up', i: 'cal', sub: () => { const b = nextBooking(); return b ? 'Next: ' + dayLabel(b.date) : 'Nothing booked'; }, go: () => { jobKind = 'up'; goView('jobs'); } },
+  paste: { n: 'Paste bookings', i: 'paste', sub: () => 'From your booking desk', go: () => openPaste() },
+  booking: { n: 'Add a booking', i: 'calplus', sub: () => 'Put a job on the schedule', go: () => openBooking() },
+  desk: { n: 'Booking desk', i: 'out', sub: () => safeUrl(S.settings.biz.desk) ? 'Opens your booking site' : 'Add it under More', go: () => goView('more', '[data-biz="desk"]') },
+  checklist: { n: 'Car checklist', i: 'car', sub: () => { const b = nextBooking(); return b ? 'For ' + (b.client || 'the next booking') : 'Book a job first'; }, go: () => { const b = nextBooking(); if (b) openCheck({ booking: b }); else { toast('Add a booking first. The checklist opens from it.'); jobKind = 'up'; goView('jobs'); } } },
+  quote: { n: 'New quote', i: 'doc', sub: () => 'Price out a job', go: () => openDoc(null, { kind: 'quote' }) },
+  invoice: { n: 'New invoice', i: 'doc', sub: () => 'Bill a client', go: () => openDoc(null, { kind: 'invoice' }) },
+  unpaid: { n: 'Unpaid invoices', i: 'clock', sub: () => { const u = unpaid(); return u.length ? u.length + ' unpaid' : 'All paid up'; }, go: () => { docKind = 'invoice'; goView('docs'); } },
+  client: { n: 'Add a client', i: 'addp', sub: () => 'Name, phone, cars', go: () => openClient() },
+  clients: { n: 'Clients', i: 'people', sub: () => { const d = dueClients().length; return d ? d + ' due for a visit' : plural(S.clients.length, 'client', 'clients'); }, go: () => goView('clients') },
+  expense: { n: 'Add an expense', i: 'receipt', sub: () => 'Gas, supplies, gear', go: () => openExpense() },
+  money: { n: 'Earnings', i: 'bars', sub: () => 'Weeks and months', go: () => goView('money') },
+  backup: { n: 'Save a backup', i: 'save', sub: () => { const d = S.settings.lastBackup ? Math.floor((Date.now() - new Date(S.settings.lastBackup)) / 864e5) : null; return d === null ? 'Not saved yet' : d === 0 ? 'Saved today' : 'Last one ' + plural(d, 'day', 'days') + ' ago'; }, go: () => exportJson() }
+};
+const SC_ORDER = Object.keys(SC);
+function cleanShortcuts(a) { return Array.isArray(a) ? [...new Set(a.filter(k => typeof k === 'string' && SC[k]))].slice(0, SC_MAX) : SC_DEFAULT.slice(); }
+const myShortcuts = () => (S.settings.shortcuts = cleanShortcuts(S.settings.shortcuts));
+const scIcon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[SC[k].i]}</svg>`;
+let pendingSel = null;
+function goView(v, sel) {
+  if (openEl) closeSheet();
+  pendingSel = sel || null;
+  if (view === v) { render(); window.scrollTo(0, 0); jumpTo(); } else location.hash = '#' + v;
+}
+function jumpTo() {
+  const sel = pendingSel; pendingSel = null; if (!sel) return;
+  const el = $(sel); if (!el) return;
+  const top = el.getBoundingClientRect().top + (window.scrollY || 0) - 84;
+  window.scrollTo({ top: Math.max(0, top), behavior: moving() ? 'smooth' : 'auto' });
+  const card = el.closest('.card') || el;
+  card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); setTimeout(() => card.classList.remove('flash'), 1600);
+}
+function renderShortcuts() {
+  const grid = $('#scGrid'); if (!grid) return;
+  const list = myShortcuts();
+  let h;
+  if (!list.length) h = `<button type="button" class="scempty" data-act="editShortcuts">Add shortcuts to the pages you use most</button>`;
+  else h = list.map((k, i) => {
+    const s = SC[k], desk = k === 'desk' && safeUrl(S.settings.biz.desk);
+    const inner = `${scIcon(k)}<span class="t"><b>${esc(s.n)}</b><span>${esc(s.sub())}</span></span>`;
+    return desk ? `<a class="sc" style="--i:${i}" href="${esc(desk)}" target="_blank" rel="noopener">${inner}</a>`
+      : `<button type="button" class="sc" style="--i:${i}" data-sc="${k}">${inner}</button>`;
+  }).join('');
+  if (grid._h !== h) { grid.innerHTML = h; grid._h = h; }
+}
+function openShortcuts() { renderScSheet(); openSheet('#scSheet'); }
+function renderScSheet() {
+  const list = myShortcuts(), full = list.length >= SC_MAX;
+  $('#scCount').textContent = list.length ? `${list.length} of ${SC_MAX} picked. They show on Home in this order.` : `Pick up to ${SC_MAX}. They show side by side on Home.`;
+  $('#scPicked').innerHTML = list.length ? list.map((k, i) => `<div class="scrow on">${scIcon(k)}<b>${esc(SC[k].n)}</b>` +
+    `<button type="button" class="x" data-act="scUp" data-key="${k}" aria-label="Move ${esc(SC[k].n)} up"${i ? '' : ' disabled'}>↑</button>` +
+    `<button type="button" class="x" data-act="scDel" data-key="${k}" aria-label="Take ${esc(SC[k].n)} off Home">✕</button></div>`).join('')
+    : '<p class="muted small" style="margin:0">None picked yet.</p>';
+  const rest = SC_ORDER.filter(k => !list.includes(k));
+  $('#scAll').innerHTML = rest.map(k => `<button type="button" class="scrow add" data-act="scAdd" data-key="${k}"${full ? ' disabled' : ''}>${scIcon(k)}<b>${esc(SC[k].n)}</b><span class="muted small">${full ? 'Full' : 'Add'}</span></button>`).join('');
+  $('#scFull').hidden = !full;
+}
+function scChange(fn) {
+  const list = myShortcuts().slice(); fn(list);
+  S.settings.shortcuts = cleanShortcuts(list); persist(); renderScSheet(); if (view === 'home') renderShortcuts();
+}
+
 /* ---------- 1.8 motion and fun ---------- */
 function moving() {
   try { return !!(window.requestAnimationFrame && window.matchMedia && matchMedia('(prefers-reduced-motion: no-preference)').matches); } catch (e) { return false; }
@@ -1801,8 +1893,9 @@ document.addEventListener('toggle', e => {
   if (d.open) ckOpen.add(d.dataset.sec); else ckOpen.delete(d.dataset.sec);
 }, true);
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-sup],[data-stab],[data-skind],[data-sown],[data-son],[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar]');
+  const t = e.target.closest('[data-sup],[data-stab],[data-skind],[data-sown],[data-son],[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar],[data-sc]');
   if (!t) return;
+  if (t.dataset.sc) { const sc = SC[t.dataset.sc]; if (sc) sc.go(); return; }
   if (t.dataset.sup) { openSupEdit(supById(t.dataset.sup)); return; }
   if (t.dataset.stab) { supTab = t.dataset.stab; renderStock(); return; }
   if (t.dataset.skind) { supKind = t.dataset.skind; const f = $('#supForm').elements; if (supKind !== 'chem' && !f.per.value) f.unit.value = 'count'; supChips(); return; }
@@ -1839,6 +1932,10 @@ document.addEventListener('click', async e => {
   if (act === 'newJob') openJob();
   else if (act === 'closeSheet') closeSheet();
   else if (act === 'checkUpdate') checkLive(true);
+  else if (act === 'editShortcuts') openShortcuts();
+  else if (act === 'scAdd') scChange(l => { if (l.length < SC_MAX) l.push(t.dataset.key); });
+  else if (act === 'scDel') scChange(l => { const i = l.indexOf(t.dataset.key); if (i >= 0) l.splice(i, 1); });
+  else if (act === 'scUp') scChange(l => { const i = l.indexOf(t.dataset.key); if (i > 0) [l[i - 1], l[i]] = [l[i], l[i - 1]]; });
   else if (act === 'openCheck') { const b = bookingById(t.dataset.bid); if (b) openCheck({ booking: b }); }
   else if (act === 'bookingCheck') { const b = editingBooking; if (b) openCheck({ booking: b }, () => openBooking(bookingById(b.id) || b)); }
   else if (act === 'jobCheck') { const j = editingJob; if (j) openCheck({ job: j }, () => openJob(S.jobs.find(x => x.id === j.id) || j)); }
