@@ -230,7 +230,8 @@ button.wide,.sheet button.wide{width:100%;margin-top:10px}
   #previewSheet{position:static!important;background:none!important;display:block!important}
   #previewSheet .sheet-body{max-height:none;overflow:visible;padding:0;background:#fff;animation:none}
   .noprint{display:none!important}
-  .paper{box-shadow:none;margin:0;padding:0}
+  .paper{box-shadow:none;margin:0;padding:0;background:#fff!important}
+  .paper::before,.paper::after{display:none!important}
 }
 
 .addbtn.ghostbtn{background:transparent;color:var(--ink);border:1px solid var(--line)}
@@ -738,3 +739,81 @@ a.btnlink{flex:1 1 140px;display:flex;align-items:center;justify-content:center;
   .twinkle svg{width:22px;height:22px;fill:currentColor;stroke:none}
   @keyframes tw{0%{transform:scale(0) rotate(0);opacity:0}35%{transform:scale(1.2) rotate(45deg);opacity:1}100%{transform:scale(.2) rotate(120deg);opacity:0}}
 }
+
+/* 1.16 today tickets: the cards under the green card sit side by side like paper order tickets */
+.tkwrap{margin-top:16px}
+.tkhead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:0 4px}
+.tkhead h2{margin:0;font-size:16px}
+.tickets{display:flex;gap:12px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin:0 -14px;padding:12px 14px 18px;scroll-padding:0 14px;align-items:flex-start;overscroll-behavior-x:contain}
+.tickets::-webkit-scrollbar{display:none}
+.ticket{--tp:color-mix(in srgb,#fff3da 55%,var(--card));flex:0 0 86%;min-width:0;box-sizing:border-box;scroll-snap-align:start;margin-top:0;position:relative;
+  background:var(--tp);border-radius:4px 4px 14px 14px;padding-top:32px;border-top:0}
+:root[data-dark] .ticket{--tp:color-mix(in srgb,#f6dfb2 7%,var(--card))}
+.tickets.one .ticket{flex-basis:100%}
+.ticket::before{content:"TICKET No. " attr(data-no);position:absolute;left:16px;top:13px;font:700 10.5px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:1.5px;color:var(--muted)}
+.ticket::after{content:"";position:absolute;left:0;right:0;top:0;height:8px;pointer-events:none;
+  background:radial-gradient(circle at 7px 0,var(--bg) 4.5px,transparent 5px) 0 0/14px 8px repeat-x}
+.ticket:nth-child(odd){transform:rotate(-.5deg)}
+.ticket:nth-child(even){transform:rotate(.45deg)}
+.ticket.warn{background:color-mix(in srgb,var(--peach) 16%,var(--tp))}
+.ticket h3{font-size:16.5px}
+:root[data-simple] .ticket{transform:none;background:var(--card)!important}
+:root[data-simple] .ticket::after{display:none}
+
+/* 1.16 one grid: pinned tiles are the top row of the same grid */
+.scwrap.pinned{margin-top:10px}
+.pinned .scgrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pinned .scgrid>.sc:last-child:nth-child(odd){grid-column:auto}
+.pinned .scgrid>.scempty{grid-column:1/-1}
+.pinned .sc{flex-direction:column;align-items:flex-start;gap:4px;min-height:88px;padding:10px}
+.pinned .sc svg{padding:7px}
+.pinned .sc b{font-size:13.5px;line-height:1.2}
+.pinned .sc .t span{font-size:11.5px}
+.pinhint{margin:8px 4px 0}
+:root[data-simple] .pinned .scgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+:root[data-simple] .pinned .sc b{font-size:16px}
+.hubt,.sc{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.hubt{position:relative}
+.hubt.pin::after{content:"";position:absolute;top:9px;right:9px;width:7px;height:7px;border-radius:50%;background:var(--peach);box-shadow:0 0 0 3px color-mix(in srgb,var(--peach) 25%,transparent)}
+@media (prefers-reduced-motion:no-preference){
+  .hubt.holding,.sc.holding{transform:scale(.93)!important;transition:transform .45s ease!important}
+  .pinpop{animation:pinpop .45s cubic-bezier(.3,1.6,.5,1)}
+  @keyframes pinpop{0%{transform:scale(.8)}100%{transform:scale(1)}}
+}
+
+/* 1.16 swipe a job or invoice left for its quick buttons */
+.swrow{position:relative;border-radius:14px;overflow:hidden;--sx:0px}
+.swrow>.job{position:relative;z-index:1;transform:translateX(var(--sx));transition:transform .24s cubic-bezier(.2,.8,.2,1)}
+.swrow.drag>.job{transition:none}
+.swacts{position:absolute;top:0;right:0;bottom:0;display:flex;z-index:0}
+.swa{min-width:70px;border:0;padding:0 10px;font-family:inherit;font-weight:700;font-size:14px;line-height:1.1;color:#fff;background:var(--green2);cursor:pointer}
+.swa:last-child{padding-right:14px}
+.swa.post,.swa.send{background:var(--peach);color:var(--on-peach)}
+.swa.inv{background:color-mix(in srgb,var(--ink) 70%,var(--card));color:var(--card)}
+.swa.paid{background:var(--ok)}
+.swrow:not(.open):not(.drag):not(.peek) .swacts{visibility:hidden}
+@media (prefers-reduced-motion:no-preference){
+  .swrow.peek>.job{animation:swpeek 1.7s .7s ease-in-out}
+  @keyframes swpeek{0%,100%{transform:translateX(0)}30%,62%{transform:translateX(-72px)}}
+}
+
+/* 1.16 receipt pad: invoices and quotes look like a slip torn from a pad */
+.paper{position:relative;background:#fbf8f0;border-radius:3px 3px 0 0;padding-top:30px;margin-bottom:26px;
+  background-image:repeating-linear-gradient(0deg,transparent 0 27px,rgba(29,59,42,.035) 27px 28px)}
+.paper::before{content:"";position:absolute;left:10px;right:10px;top:10px;height:9px;border-bottom:1.5px dashed rgba(29,59,42,.22);
+  background:radial-gradient(circle at 7px 3px,rgba(29,59,42,.16) 2.4px,transparent 3px) 0 0/14px 9px repeat-x}
+.paper::after{content:"";position:absolute;left:0;right:0;bottom:-10px;height:10px;
+  background:linear-gradient(135deg,#fbf8f0 50%,transparent 50%) 0 0/14px 10px repeat-x,linear-gradient(225deg,#fbf8f0 50%,transparent 50%) 0 0/14px 10px repeat-x}
+.paper .pk b,.paper td.n,.paper th.n,.paper .ptot div{font-family:ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:0}
+.paper .ptot .grand{border-top:2px dashed #1d3b2a}
+.tearslip{position:fixed;left:50%;top:34%;z-index:95;width:190px;margin-left:-95px;box-sizing:border-box;background:#fbf8f0;color:#1b241e;padding:14px 14px 16px;
+  font:600 13px/1.35 ui-monospace,"SF Mono",Menlo,monospace;box-shadow:0 22px 40px -16px rgba(0,0,0,.5);pointer-events:none;transform-origin:20% 0;animation:tearoff 1.6s cubic-bezier(.4,.1,.3,1) forwards}
+.tearslip::before,.tearslip::after{content:"";position:absolute;left:0;right:0;height:8px}
+.tearslip::before{top:-8px;background:linear-gradient(45deg,transparent 50%,#fbf8f0 50%) 0 0/12px 8px repeat-x,linear-gradient(-45deg,transparent 50%,#fbf8f0 50%) 0 0/12px 8px repeat-x}
+.tearslip::after{bottom:-8px;background:linear-gradient(135deg,#fbf8f0 50%,transparent 50%) 0 0/12px 8px repeat-x,linear-gradient(225deg,#fbf8f0 50%,transparent 50%) 0 0/12px 8px repeat-x}
+.ts-top{text-align:center;font-size:10.5px;letter-spacing:1.5px;text-transform:uppercase;border-bottom:1.5px dashed #b9ae9c;padding-bottom:7px;margin-bottom:7px}
+.ts-row{display:flex;justify-content:space-between;gap:8px}
+.ts-row b{font-weight:800}
+.ts-stamp{margin:12px auto 0;width:max-content;border:2.5px solid #2f7a4a;color:#2f7a4a;padding:2px 12px;border-radius:6px;letter-spacing:3px;text-transform:uppercase;font-weight:800;transform:rotate(-8deg);animation:stampin .35s .15s cubic-bezier(.3,1.6,.5,1) backwards}
+@keyframes stampin{0%{transform:rotate(-8deg) scale(2.2);opacity:0}100%{transform:rotate(-8deg) scale(1);opacity:1}}
+@keyframes tearoff{0%{transform:translateY(40px) scale(.92);opacity:0}14%{transform:translateY(0) scale(1);opacity:1}46%{transform:rotate(0)}54%{transform:rotate(-4deg) translateY(4px)}100%{transform:translate(140px,-300px) rotate(26deg);opacity:0}}

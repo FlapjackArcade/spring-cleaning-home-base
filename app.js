@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.15.1';
+const VERSION = '1.16.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -187,7 +187,12 @@ function savedInMonth(key) {
 /* ---------- rendering ---------- */
 function jobRow(j) {
   const bits = [shortDate(j.date), j.vehicle || sizeName(j.size), jobService(j), (j.photos || []).length ? plural(j.photos.length, 'photo', 'photos') : ''].filter(Boolean);
-  return `<button class="job" data-job="${esc(j.id)}"><b>${esc(j.client || 'No name')}</b><span class="amt">${money(total(j))}</span><span class="sub">${esc(bits.join(' · '))}</span></button>`;
+  const row = `<button class="job" data-job="${esc(j.id)}"><b>${esc(j.client || 'No name')}</b><span class="amt">${money(total(j))}</span><span class="sub">${esc(bits.join(' · '))}</span></button>`;
+  /* 1.16 swipe a job left for its quick actions */
+  const acts = [(j.photos || []).length ? `<button type="button" class="swa post" data-act="postJob" data-jid="${esc(j.id)}">Post</button>` : '',
+    `<button type="button" class="swa copy" data-act="copyJob" data-jid="${esc(j.id)}">Again</button>`,
+    `<button type="button" class="swa inv" data-act="jobInvoice" data-jid="${esc(j.id)}">${S.docs.some(d => d.jobId === j.id && d.kind === 'invoice') ? 'Invoice' : 'Receipt'}</button>`].join('');
+  return `<div class="swrow">${row}<div class="swacts" aria-label="Actions for ${esc(j.client || 'this job')}">${acts}</div></div>`;
 }
 function sortedJobs() { return [...S.jobs].sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || '')); }
 
@@ -206,13 +211,21 @@ function renderHome() {
   $('#dueCard').hidden = !due.length;
   if (due.length) $('#dueCard').innerHTML = `<h3 style="margin:0">Repeat clients due</h3><p class="muted small" style="margin:2px 0 0">Text them a reminder, book them, or skip this visit.</p><div class="duelist">${due.slice(0, 5).map(([c, st]) => dueRow(c, st)).join('')}</div>${due.length > 5 ? `<p class="small" style="margin:10px 0 0"><a href="#clients">${due.length - 5} more on Clients</a></p>` : ''}`;
   const recent = sortedJobs().slice(0, 6);
-  $('#recent').innerHTML = recent.length ? recent.map(jobRow).join('') : `<div class="empty">No jobs yet. Tap <b>Log a finished job</b> after your next detail.</div>`;
+  $('#recent').innerHTML = recent.length ? recent.map(j => jobRow(j)).join('') : `<div class="empty">No jobs yet. Tap <b>Log a finished job</b> after your next detail.</div>`;
   const nudge = $('#backupNudge');
   const days = S.settings.lastBackup ? Math.floor((Date.now() - new Date(S.settings.lastBackup)) / 864e5) : null;
   if (S.jobs.length >= 3 && (days === null || days >= 7)) {
     nudge.hidden = false;
     nudge.innerHTML = `<b>${days === null ? 'No backup saved yet.' : 'Last backup was ' + days + ' days ago.'}</b> <span class="muted">If this phone is lost or reset, a backup file keeps your jobs.</span><div class="btnrow"><button data-act="exportJson">Save a backup now</button></div>`;
   } else nudge.hidden = true;
+  renderTickets(); swPeek();
+}
+/* 1.16 today tickets: the cards under the green card sit side by side like order tickets */
+function renderTickets() {
+  const tk = [...document.querySelectorAll('#tickets > .ticket')].filter(t => !t.hidden && t.innerHTML.trim());
+  tk.forEach((t, i) => { t.dataset.no = String(i + 1).padStart(2, '0'); });
+  const w = $('#tkWrap'); if (w) w.hidden = !tk.length; const box = $('#tickets'); if (box) box.classList.toggle('one', tk.length === 1);
+  const c = $('#tkCount'); if (c) c.textContent = tk.length > 1 ? plural(tk.length, 'ticket', 'tickets') + ' · swipe to see them all' : tk.length ? '1 ticket' : '';
 }
 
 function dueRow(c, st) {
@@ -246,7 +259,7 @@ function renderJobs() {
   if (!list.length) { $('#jobList').innerHTML = `<div class="empty">${q ? 'No jobs match that search.' : 'Jobs you log show up here, grouped by month.'}</div>`; return; }
   const groups = {};
   list.forEach(j => (groups[monthKey(j.date)] ||= []).push(j));
-  $('#jobList').innerHTML = Object.keys(groups).map(k => `<div class="month-h">${esc(monthName(k))}<span>${money(sum(groups[k], total))} · ${groups[k].length}</span></div><div class="list">${groups[k].map(jobRow).join('')}</div>`).join('');
+  $('#jobList').innerHTML = Object.keys(groups).map(k => `<div class="month-h">${esc(monthName(k))}<span>${money(sum(groups[k], total))} · ${groups[k].length}</span></div><div class="list">${groups[k].map(j => jobRow(j)).join('')}</div>`).join('');
 }
 
 function renderClients() {
@@ -527,7 +540,7 @@ function openClient(c) {
       ${st.next || st.booked ? `<p class="${st.due ? '' : 'muted'}" style="margin:10px 0 0"><span class="badge${st.due ? ' due' : ''}" style="margin:0 6px 0 0">${st.due ? 'Due' : st.booked ? 'Booked' : 'Plan'}</span>${esc(dueText(st))}${st.due ? ` · <button type="button" class="link small" style="min-height:0;font-size:14px" data-act="skipDue" data-cid="${esc(c.id)}">Skip this time</button>` : ''}</p>` : ''}
       <div class="actions">${acts}</div>`;
     renderClientPhotos(c);
-    $('#clientJobs').innerHTML = st.js.length ? `<h3 class="sp">Jobs</h3><div class="list">${st.js.map(jobRow).join('')}</div>` : '';
+    $('#clientJobs').innerHTML = st.js.length ? `<h3 class="sp">Jobs</h3><div class="list">${st.js.map(j => jobRow(j)).join('')}</div>` : '';
   } else { $('#clientTop').innerHTML = ''; $('#clientJobs').innerHTML = ''; renderClientPhotos(null); }
   openSheet('#clientSheet');
 }
@@ -584,6 +597,13 @@ function docRow(d) {
   const bits = [shortDate(d.date), d.vehicle, first && first.desc].filter(Boolean);
   return `<button class="job" data-doc="${esc(d.id)}"><b>${esc(d.client || 'No name')}${badgeFor(d)}</b><span class="amt">${money(docTotal(d))}</span><span class="sub">${esc(d.number)} · ${esc(bits.join(' · '))}</span></button>`;
 }
+/* 1.16 swipe an invoice or quote left: mark paid, or send it */
+function docSwRow(d) {
+  const open = d.kind === 'invoice' && d.status !== 'paid';
+  const acts = (open ? `<button type="button" class="swa paid" data-act="swPaid" data-did="${esc(d.id)}">Paid</button>` : '') +
+    `<button type="button" class="swa send" data-act="swSend" data-did="${esc(d.id)}">${d.status === 'paid' ? 'Receipt' : 'Send'}</button>`;
+  return `<div class="swrow">${docRow(d)}<div class="swacts" aria-label="Actions for ${esc(d.number)}">${acts}</div></div>`;
+}
 function nextNumber(kind) {
   const k = kind === 'quote' ? 'nextQuote' : 'nextInvoice';
   const n = S.settings[k] || 1001; S.settings[k] = n + 1;
@@ -611,14 +631,14 @@ function renderDocs() {
     $('#docTotals').innerHTML = `<div><small>Waiting on an answer</small><b>${money(sum(open, docTotal))}</b><small>${open.length} ${open.length === 1 ? 'quote' : 'quotes'}</small></div>` +
       `<div><small>Said yes this month</small><b>${money(sum(yes, docTotal))}</b><small>${yes.length} ${yes.length === 1 ? 'quote' : 'quotes'}</small></div>`;
   }
-  $('#docList').innerHTML = list.length ? `<div class="list" style="margin-top:12px">${list.map(docRow).join('')}</div>` :
+  $('#docList').innerHTML = list.length ? `<div class="list" style="margin-top:12px">${list.map(d => docSwRow(d)).join('')}</div>` :
     `<div class="empty" style="margin-top:12px">${docKind === 'quote' ? 'Quotes you make show up here. Tap <b>New quote</b> to price out a job before you book it.' : 'Invoices and receipts show up here. You can also make one from any job you logged.'}</div>`;
 }
 function renderUnpaidCard() {
   const open = unpaid().sort((a, b) => (a.due || a.date).localeCompare(b.due || b.date));
   const card = $('#unpaidCard'); card.hidden = !open.length;
   if (!open.length) return;
-  card.innerHTML = `<h3 style="margin:0">Waiting to be paid · ${money(sum(open, docTotal))}</h3><div class="duelist">${open.slice(0, 3).map(docRow).join('')}</div>` +
+  card.innerHTML = `<h3 style="margin:0">Waiting to be paid · ${money(sum(open, docTotal))}</h3><div class="duelist">${open.slice(0, 3).map(d => docRow(d)).join('')}</div>` +
     (open.length > 3 ? `<a class="small" href="#docs">See all ${open.length}</a>` : '');
 }
 
@@ -759,8 +779,8 @@ function jobForDoc(d, method) {
     amount: docTotal(d), tip: 0, method: method || '', saved: 0, notes: 'From invoice ' + d.number, invoiceId: d.id };
   return j;
 }
-function openPay() {
-  const d = commitDoc(); if (!d) return;
+function openPay(given) {
+  const d = given || commitDoc(); if (!d) return;
   payingDoc = d;
   const f = $('#payForm').elements;
   $('#payWhat').textContent = `${DOC_LABEL[d.kind]} ${d.number}${d.client ? ' for ' + d.client : ''}, ${money(docTotal(d))}.`;
@@ -786,6 +806,7 @@ function savePay(e) {
   persist(); closeSheet(); render();
   toast(added ? `${d.number} paid and added to your jobs: ${money(docTotal(d))}` : `${d.number} marked paid`);
   sfx('coin'); burst((window.innerWidth || 375) / 2, (window.innerHeight || 700) - 170, 18, .6);
+  tearOff(d, 'Paid');
   askPersist();
 }
 async function unpayDoc() {
@@ -867,6 +888,7 @@ async function shareDoc() {
   if (!shared) {
     try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into a text or email to your client.'); } catch (e) { toast('Sharing isn\'t available on this screen. Try Print or save PDF.'); return; }
   }
+  tearOff(d, d.status === 'paid' ? 'Paid' : 'Sent');
   if (d.status === 'draft') toast(shared ? 'If you sent it, mark it as sent.' : 'Copied. If you send it, mark it as sent.', 'Mark sent', () => { Object.assign(d, { status: 'sent', updatedAt: now() }); persist(); render(); });
 }
 
@@ -2497,7 +2519,8 @@ const hubGroupOf = k => (HUB.find(([, l]) => l.includes(k)) || ['Other'])[0];
 function hubTile(k, i) {
   const s = SC[k], desk = k === 'desk' && safeUrl(S.settings.biz.desk);
   const inner = `${scIcon(k)}<b>${esc(s.n)}</b><span>${esc(s.sub())}</span>`;
-  return desk ? `<a class="hubt" style="--i:${i}" href="${esc(desk)}" target="_blank" rel="noopener">${inner}</a>` : `<button type="button" class="hubt" style="--i:${i}" data-sc="${k}">${inner}</button>`;
+  const cls = 'hubt' + (myShortcuts().includes(k) ? ' pin' : '');
+  return desk ? `<a class="${cls}" style="--i:${i}" href="${esc(desk)}" target="_blank" rel="noopener" data-pin="${k}">${inner}</a>` : `<button type="button" class="${cls}" style="--i:${i}" data-sc="${k}">${inner}</button>`;
 }
 function renderHub() {
   const el = $('#hub'); if (!el) return;
@@ -2538,14 +2561,15 @@ function renderShortcuts() {
   const grid = $('#scGrid'); if (!grid) return;
   const list = myShortcuts();
   let h;
-  if (!list.length) h = `<button type="button" class="scempty" data-act="editShortcuts">Add shortcuts to the pages you use most</button>`;
+  if (!list.length) h = `<button type="button" class="scempty" data-act="editShortcuts">Nothing pinned yet. Hold any tile below to pin it here.</button>`;
   else h = list.map((k, i) => {
     const s = SC[k], desk = k === 'desk' && safeUrl(S.settings.biz.desk);
     const inner = `${scIcon(k)}<span class="t"><b>${esc(s.n)}</b><span>${esc(s.sub())}</span></span>`;
-    return desk ? `<a class="sc" style="--i:${i}" href="${esc(desk)}" target="_blank" rel="noopener">${inner}</a>`
+    return desk ? `<a class="sc" style="--i:${i}" href="${esc(desk)}" target="_blank" rel="noopener" data-pin="${k}">${inner}</a>`
       : `<button type="button" class="sc" style="--i:${i}" data-sc="${k}">${inner}</button>`;
   }).join('');
   if (grid._h !== h) { grid.innerHTML = h; grid._h = h; }
+  const hint = grid.parentNode.querySelector('.pinhint'); if (hint) hint.hidden = !list.length || !!S.settings.pinHeld;
 }
 function openShortcuts() { renderScSheet(); openSheet('#scSheet'); }
 function renderScSheet() {
@@ -2561,7 +2585,7 @@ function renderScSheet() {
 }
 function scChange(fn) {
   const list = myShortcuts().slice(); fn(list);
-  S.settings.shortcuts = cleanShortcuts(list); persist(); renderScSheet(); if (view === 'home') renderShortcuts();
+  S.settings.shortcuts = cleanShortcuts(list); persist(); renderScSheet(); if (view === 'home') { renderShortcuts(); renderHub(); }
 }
 
 /* ---------- 1.8 motion and fun ---------- */
@@ -2721,6 +2745,10 @@ document.addEventListener('click', async e => {
   else if (act === 'lookSound') lookSound();
   else if (act === 'hubToggle') hubToggle(t.dataset.g);
   else if (act === 'postJob') openPost(t.dataset.jid);
+  else if (act === 'copyJob') copyJob(t.dataset.jid);
+  else if (act === 'jobInvoice') { const j = S.jobs.find(x => x.id === t.dataset.jid); if (j) { editingJob = j; invoiceFromJob(); } }
+  else if (act === 'swPaid') { const d = docById(t.dataset.did); if (d && d.status !== 'paid') { editingDoc = d; openPay(d); } }
+  else if (act === 'swSend') { const d = docById(t.dataset.did); if (d) { editingDoc = d; previewDoc(); } }
   else if (act === 'postShare') postShare();
   else if (act === 'postCopy') postCopy();
   else if (act === 'pvDel') removePhoto();
@@ -2764,7 +2792,7 @@ document.addEventListener('click', async e => {
   else if (act === 'remindSent') { const c = clientById(t.dataset.cid); if (c) setTimeout(() => toast('If you sent the reminder, book them when they answer.', 'Book now', () => { closeSheet(); openBooking(null, { client: c }); }), 800); }
   else if (act === 'bookDue') { const c = clientById(t.dataset.cid); if (c) { closeSheet(); const st = clientStats(c); openBooking(null, { client: c }); if (st.next && st.next > today()) BF().date.value = st.next; } }
   else if (act === 'skipDue') { const c = clientById(t.dataset.cid); if (c) { const st = clientStats(c), before = c.skipUntil; c.skipUntil = st.next; c.updatedAt = now(); persist(); if (!$('#clientSheet').hidden) openClient(c); render(); toast(`Skipped ${firstName(c.name)}'s visit due ${shortDate(st.next)}`, 'Undo', () => { c.skipUntil = before; c.updatedAt = now(); persist(); if (!$('#clientSheet').hidden) openClient(c); render(); }); } }
-  else if (act === 'sentVia') { const d = editingDoc; if (d && d.status === 'draft') setTimeout(() => toast('If you sent it, mark it as sent.', 'Mark sent', () => { Object.assign(d, { status: 'sent', updatedAt: now() }); persist(); render(); }), 800); }
+  else if (act === 'sentVia') { const d = editingDoc; if (d) tearOff(d, d.status === 'paid' ? 'Paid' : 'Sent'); if (d && d.status === 'draft') setTimeout(() => toast('If you sent it, mark it as sent.', 'Mark sent', () => { Object.assign(d, { status: 'sent', updatedAt: now() }); persist(); render(); }), 800); }
   else if (act === 'exportExpCsv') exportExpCsv();
   else if (act === 'newClient') openClient();
   else if (act === 'jobForClient') { const c = editingClient; closeSheet(); openJob(null, c); }
@@ -2968,6 +2996,7 @@ const SFX = {
   pop: [[262, 0, .13, 'sine', .07, 220], [349, .06, .16, 'sine', .05, 294]],
   done: [[131, 0, .9, 'sine', .045], [262, 0, .55, 'sine', .075], [330, .1, .55, 'sine', .065], [392, .2, .6, 'sine', .06], [523, .32, .95, 'sine', .055]],
   coin: [[440, 0, .12, 'sine', .065, 415], [659, .08, .5, 'sine', .055]],
+  rip: [],
   sparkle: [[196, 0, 1, 'sine', .04], [392, 0, .45, 'sine', .06], [494, .09, .45, 'sine', .055], [587, .18, .5, 'sine', .05], [784, .28, .9, 'sine', .045]]
 };
 function sfx(kind) {
@@ -2981,6 +3010,7 @@ function sfx(kind) {
     }
     if (actx.state === 'suspended') actx.resume();
     const t0 = actx.currentTime + .01, out = sfxOut || actx.destination, soft = kind === 'tap' ? .004 : .018;
+    if (kind === 'rip') { ripSound(t0, out); return; }
     SFX[kind].forEach(([f, at, dur, type, vol, f2]) => {
       const o = actx.createOscillator(), g = actx.createGain();
       o.type = type; o.frequency.setValueAtTime(f, t0 + at);
@@ -3004,6 +3034,120 @@ function shineSweep() {
   }, 120 + i * 110);
 }
 
+/* ---------- 1.16: hold to pin, swipe rows, receipt paper that tears off ---------- */
+/* hold any tile on Home for about half a second to pin it to the top, or take it off */
+function pinToggle(k) {
+  if (!SC[k]) return;
+  const list = myShortcuts(), on = list.includes(k), before = list.slice();
+  if (!on && list.length >= SC_MAX) { sfx('pop'); toast(`Pinned holds ${SC_MAX}. Hold a pinned tile to take it off first.`); return; }
+  S.settings.pinHeld = true;
+  scChange(l => { if (on) l.splice(l.indexOf(k), 1); else l.push(k); });
+  renderShortcuts(); renderHub(); sfx('pop');
+  const el = document.querySelector(on ? `#hub [data-sc="${k}"],#hub [data-pin="${k}"]` : `#scGrid [data-sc="${k}"],#scGrid [data-pin="${k}"]`);
+  if (el && moving()) { el.classList.add('pinpop'); setTimeout(() => el.classList.remove('pinpop'), 500); }
+  toast(on ? SC[k].n + ' is off Pinned' : SC[k].n + ' is pinned at the top', 'Undo', () => { S.settings.shortcuts = cleanShortcuts(before); persist(); renderShortcuts(); renderHub(); });
+}
+const pinTile = el => el && el.closest && el.closest('#hub [data-sc],#hub [data-pin],#scGrid [data-sc],#scGrid [data-pin]');
+const pinKey = t => t.dataset.sc || t.dataset.pin;
+function pinSetup() {
+  let timer = 0, x0 = 0, y0 = 0, fired = false, held = null;
+  const cancel = () => { clearTimeout(timer); if (held) held.classList.remove('holding'); held = null; };
+  const fire = t => { fired = true; cancel(); pinToggle(pinKey(t)); setTimeout(() => { fired = false; }, 700); };
+  document.addEventListener('touchstart', e => {
+    cancel(); const t = pinTile(e.target); if (!t || e.touches.length > 1) return;
+    const p = e.touches[0]; x0 = p.clientX; y0 = p.clientY; held = t; t.classList.add('holding');
+    timer = setTimeout(() => fire(t), 480);
+  }, { passive: true });
+  document.addEventListener('touchmove', e => { if (!held) return; const p = e.touches[0]; if (Math.abs(p.clientX - x0) > 10 || Math.abs(p.clientY - y0) > 10) cancel(); }, { passive: true });
+  document.addEventListener('touchend', cancel, { passive: true });
+  document.addEventListener('touchcancel', cancel, { passive: true });
+  document.addEventListener('contextmenu', e => { const t = pinTile(e.target); if (!t) return; e.preventDefault(); if (!fired) fire(t); }, true);
+  document.addEventListener('click', e => { if (fired && pinTile(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+}
+
+/* swipe a job or invoice left to show its quick buttons */
+let swOpen = null, swPeeked = false;
+function swShut(r) { if (!r) return; r.classList.remove('open'); r.style.removeProperty('--sx'); if (swOpen === r) swOpen = null; }
+function swSetup() {
+  let row = null, x0 = 0, y0 = 0, dx = 0, mode = '', w = 0, base = 0;
+  document.addEventListener('touchstart', e => {
+    const r = e.target.closest('.swrow');
+    if (swOpen && swOpen !== r) swShut(swOpen);
+    row = null; if (!r || e.target.closest('.swacts') || e.touches.length > 1) return;
+    const p = e.touches[0]; row = r; x0 = p.clientX; y0 = p.clientY; mode = '';
+    w = (r.querySelector('.swacts') || {}).offsetWidth || 0; base = r.classList.contains('open') ? -w : 0; dx = base;
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!row) return; const p = e.touches[0], mx = p.clientX - x0, my = p.clientY - y0;
+    if (!mode) { if (Math.abs(mx) < 8 && Math.abs(my) < 8) return; mode = Math.abs(mx) > Math.abs(my) * 1.2 ? 'x' : 'y'; if (mode === 'x') row.classList.add('drag'); }
+    if (mode !== 'x') return;
+    if (e.cancelable) e.preventDefault();
+    dx = Math.max(-w - 36, Math.min(0, base + mx)); row.style.setProperty('--sx', dx + 'px');
+  }, { passive: false });
+  const end = () => {
+    const r = row; row = null; if (!r) return; r.classList.remove('drag');
+    if (mode !== 'x') return;
+    r.dataset.swiped = '1'; setTimeout(() => { delete r.dataset.swiped; }, 400);
+    if (dx < -w * .4 && w) { r.classList.add('open'); r.style.setProperty('--sx', -w + 'px'); swOpen = r; sfx('tap');
+      if (!S.settings.swipeHinted) { S.settings.swipeHinted = true; persist(); } }
+    else swShut(r);
+  };
+  document.addEventListener('touchend', end, { passive: true });
+  document.addEventListener('touchcancel', end, { passive: true });
+  /* a tap on an open row closes it; a swipe never counts as a tap; a quick button closes its row after it runs */
+  document.addEventListener('click', e => {
+    const r = e.target.closest('.swrow');
+    if (r && e.target.closest('.swacts')) { setTimeout(() => swShut(r), 0); return; }
+    if (r && (r.dataset.swiped || r.classList.contains('open'))) { e.preventDefault(); e.stopImmediatePropagation(); swShut(r); return; }
+    if (swOpen && !r) swShut(swOpen);
+  }, true);
+}
+/* the first time, the newest job slides open a little to show it can */
+function swPeek() {
+  if (swPeeked || S.settings.swipeHinted || !moving()) return;
+  const r = $('#recent .swrow'); if (!r) return;
+  swPeeked = true; r.classList.add('peek'); setTimeout(() => r.classList.remove('peek'), 2600);
+}
+/* log the same job again: same client, car, service, size and price, dated today */
+function copyJob(id) {
+  const j = S.jobs.find(x => x.id === id); if (!j) return;
+  openJob(null, clientById(j.clientId) || null);
+  const f = F();
+  f.client.value = (clientById(j.clientId) || {}).name || j.client || '';
+  f.vehicle.value = j.vehicle || '';
+  if (j.serviceId && [...f.service.options].some(o => o.value === j.serviceId)) f.service.value = j.serviceId;
+  form.size = j.size || 'sedan'; form.addons = (j.addons || []).map(a => a.id).filter(a => S.settings.addons.some(x => x.id === a));
+  if (j.amount) { f.amount.value = j.amount; form.amountTouched = true; }
+  refreshSheet();
+  $('#sheetTitle').textContent = 'Log it again';
+}
+
+/* a little paper slip tears off when you mark an invoice paid or send one */
+function tearOff(d, word) {
+  if (!d) return;
+  sfx('rip');
+  if (!moving()) return;
+  const s = document.createElement('div'); s.className = 'tearslip'; s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = `<div class="ts-top">${esc(S.settings.biz.name || 'Spring Cleaning')}</div><div class="ts-row"><span>${esc(d.number || '')}</span><b>${esc(money(docTotal(d)))}</b></div><div class="ts-row"><span>${esc(d.client ? firstName(d.client) : '')}</span><span>${esc(shortDate(today()))}</span></div><div class="ts-stamp">${esc(word)}</div>`;
+  document.body.appendChild(s); setTimeout(() => s.remove(), 1700);
+}
+/* a soft paper rip: a short burst of filtered noise that slides down in pitch */
+function ripSound(t0, out) {
+  if (!actx.createBuffer || !actx.createBufferSource) return;
+  const sr = actx.sampleRate || 44100, len = Math.floor(sr * .28), buf = actx.createBuffer(1, len, sr), ch = buf.getChannelData(0);
+  let grain = 0;
+  for (let i = 0; i < len; i++) {
+    if (i % 160 === 0) grain = .25 + Math.random() * .75;
+    const env = Math.min(1, i / (sr * .02)) * Math.pow(1 - i / len, 1.5);
+    ch[i] = (Math.random() * 2 - 1) * grain * env;
+  }
+  const src = actx.createBufferSource(), bp = actx.createBiquadFilter(), g = actx.createGain();
+  src.buffer = buf; bp.type = 'bandpass'; bp.Q.value = .7;
+  bp.frequency.setValueAtTime(1000, t0); bp.frequency.exponentialRampToValueAtTime(380, t0 + .26);
+  g.gain.value = .12;
+  src.connect(bp); bp.connect(g); g.connect(out); src.start(t0); src.stop(t0 + .32);
+}
+
 const NEW_HOME = 'https://flapjackarcade.github.io/spring-cleaning-home-base/';
 let inFrame = false;
 try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
@@ -3014,7 +3158,7 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
   sweepPhotos();
   const top = $('.top'), setTop = () => document.documentElement.style.setProperty('--toph', top.offsetHeight + 'px');
   setTop(); if ('ResizeObserver' in window) new ResizeObserver(setTop).observe(top);
-  sheetSwipe();
+  sheetSwipe(); pinSetup(); swSetup();
   lookInit();
   $('.tabs').addEventListener('click', e => { const a = e.target.closest('a[data-v]'); if (a && a.dataset.v === view) { e.preventDefault(); window.scrollTo({ top: 0, behavior: moving() ? 'smooth' : 'auto' }); } });
   net(); route();
