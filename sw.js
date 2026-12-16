@@ -1,7 +1,7 @@
 /* Home Base offline cache. Bump VERSION whenever any file changes so phones pick up the update,
    and put the same number in app.js and version.json.
    Your saved jobs and clients live in the phone's app storage, not in this cache, so updates never touch them. */
-const VERSION = 'hb-1.13.1';
+const VERSION = 'hb-1.13.2';
 /* The app can't run without CORE, so an update only installs if they all load. EXTRA files are nice to have. */
 const CORE = ['./', './index.html', './app.css', './car.js', './app.js'];
 const EXTRA = ['./manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
@@ -38,7 +38,8 @@ const answered = new Set();
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)));
+    /* GitHub Pages shares one address across your apps, so only clear Home Base's own old caches. */
+    await Promise.all(keys.filter(k => k.startsWith('hb-') && k !== VERSION).map(k => caches.delete(k)));
     await self.clients.claim();
     const wins = await self.clients.matchAll({ type: 'window' });
     wins.forEach(w => { try { w.postMessage('hb-hello'); } catch (err) {} });

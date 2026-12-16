@@ -27,17 +27,16 @@ One phone app for the detailing business. It works with no signal and keeps ever
 ## Putting it online so the phone can install it
 The app needs to be loaded once from a web address (https). After that it runs offline from the home screen.
 
-Recommended: **Netlify Drop** (free plan).
-1. On the computer, open app.netlify.com/drop.
-2. Drag the `app` folder (or the file `Home-Base-1.1.0-upload.zip`) onto the page.
-3. Sign up for a free account when it offers, and claim the site so it stays online.
-4. If Netlify marks the site private, switch it to public in the site settings. Your job data is never on the site, only the app itself.
-5. Open the site address on the phone.
+Home Base is hosted free on **GitHub Pages**, straight from this repository's `main` branch:
+https://flapjackarcade.github.io/spring-cleaning-home-base/
+
+To turn it on (once): in the repository, open Settings, then Pages. Under Build and deployment, set Source to "Deploy from a branch", pick `main` and `/ (root)`, and tap Save. The address works a minute or two later. Your job data is never on the site, only the app itself.
+
+Moving from an older address: each address keeps its own copy of your data. In the old copy, use More, Save a backup. Open the new address in Safari, Share, Add to Home Screen, open it from there, and use More, Restore. Only delete the old Home Screen icon after your jobs show up in the new one, because deleting an icon erases that copy's data.
 
 ## Updating to a new version
-1. On the computer, unzip the new upload file (for example `Home-Base-1.1.0-upload.zip`).
-2. In Netlify, open the Home Base project, go to Deploys, and drag the unzipped folder onto the drop area under Production deploys.
-3. On the phone, close Home Base fully and open it again. Within a minute it shows "A new version of Home Base is ready." Tap Reload.
+1. Merge the update's pull request in the GitHub app. GitHub Pages publishes `main` within a minute or two.
+2. On the phone, open Home Base. It notices the new version and updates itself; if it asks, tap Reload.
 
 Your jobs, clients and savings are kept through updates. They live in the phone's storage for the app, not on the site.
 
@@ -75,4 +74,5 @@ Each checklist is saved as `{ id, bookingId, jobId, clientId, client, vehicle, s
 - `car.js`: the car checklist drawings and the list of car parts
 - `sw.js`: offline cache (bump `VERSION` there whenever a file changes)
 - `manifest.webmanifest`, `icons/`: home screen name and icon
-- `netlify.toml`: tells Netlify to publish this folder as is
+- `.nojekyll`: tells GitHub Pages to publish the files as they are
+- `netlify.toml`: only used by the old Netlify site
