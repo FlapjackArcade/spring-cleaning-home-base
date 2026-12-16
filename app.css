@@ -459,3 +459,46 @@ button.wide,.sheet button.wide{width:100%;margin-top:10px}
     45%{opacity:1;transform:translate(calc(var(--x)*.75),var(--y)) rotate(calc(var(--r)*.5))}
     100%{opacity:0;transform:translate(var(--x),calc(var(--y) + 260px)) rotate(var(--r))}}
 }
+
+/* 1.9 home shortcuts: tiles side by side under the green card, with the same slow shine */
+.scwrap{margin-top:16px}
+.schead{display:flex;justify-content:space-between;align-items:center;margin:0 2px 6px 4px}
+.schead h2{margin:0;font-size:16px}
+.schead .link{font-size:16px;min-height:36px}
+.scgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.scgrid>.sc:last-child:nth-child(odd){grid-column:1/-1}
+.sc{position:relative;overflow:hidden;isolation:isolate;display:flex;gap:10px;align-items:center;text-align:left;min-height:64px;padding:10px 12px;border:0;border-radius:16px;
+  color:#f7f1e6;text-decoration:none;font-weight:400;
+  background:radial-gradient(120% 90% at 110% 0%,color-mix(in srgb,var(--peach) 26%,transparent),transparent 60%),linear-gradient(160deg,#22462f,var(--green) 70%);
+  box-shadow:0 10px 22px -16px rgba(29,59,42,.75),inset 0 1px 0 rgba(255,255,255,.08)}
+.sc svg{flex:0 0 auto;width:20px;height:20px;padding:8px;box-sizing:content-box;border-radius:12px;color:var(--peach);
+  background:color-mix(in srgb,var(--peach) 16%,transparent);filter:drop-shadow(0 0 5px color-mix(in srgb,var(--peach) 45%,transparent))}
+.sc .t{display:block;min-width:0}
+.sc b{display:block;font-size:15px;line-height:1.25}
+.sc .t span{display:block;font-size:13px;opacity:.78;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scempty{width:100%;min-height:56px;border-radius:16px;border:1.5px dashed var(--line);background:transparent;color:var(--green2);font-weight:600}
+@media (prefers-color-scheme:dark){.scempty{color:var(--peach)}}
+.headpad{width:56px}
+.sclist{display:flex;flex-direction:column;gap:8px}
+.scrow{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:6px 8px 6px 10px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.scrow svg{flex:0 0 auto;width:20px;height:20px;color:var(--green2)}
+@media (prefers-color-scheme:dark){.scrow svg{color:var(--peach)}}
+.scrow b{flex:1;min-width:0;font-weight:600;text-align:left}
+.sheet .scrow button.x{flex:0 0 44px;min-height:40px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--muted);padding:0;font-size:17px}
+.sheet .scrow button.x:disabled{opacity:.35}
+.sheet button.scrow.add{background:var(--card);color:var(--ink);font-weight:400;border:1px solid var(--line);padding:6px 12px 6px 10px}
+.sheet button.scrow.add:disabled{opacity:.5}
+.sheet button.scrow.add span{font-weight:600;color:var(--green2)}
+.card.flash{box-shadow:0 0 0 3px color-mix(in srgb,var(--peach) 70%,transparent),0 10px 26px -16px rgba(29,59,42,.28);transition:box-shadow .3s}
+
+@media (prefers-reduced-motion:no-preference){
+  .sc{transition:transform .14s ease,box-shadow .2s}
+  .sc:active{transform:scale(.96)}
+  /* the shine leaves the green card, then runs across each tile in turn */
+  .sc::after{content:"";position:absolute;z-index:-1;inset:-40% auto -40% -70%;width:55%;pointer-events:none;
+    background:linear-gradient(100deg,transparent,rgba(255,255,255,.16),transparent);transform:skewX(-18deg);
+    animation:scshine 9s ease-in-out infinite;animation-delay:calc(2.4s + var(--i,0) * .16s)}
+  @keyframes scshine{0%{transform:translateX(0) skewX(-18deg)}24%,100%{transform:translateX(430%) skewX(-18deg)}}
+  .sc svg{animation:scglow 9s ease-in-out infinite;animation-delay:calc(2.7s + var(--i,0) * .16s)}
+  @keyframes scglow{0%,10%,100%{transform:scale(1)}4%{transform:scale(1.14) rotate(-6deg)}}
+}

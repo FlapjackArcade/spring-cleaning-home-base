@@ -1,6 +1,7 @@
-/* Home Base offline cache. Bump VERSION whenever any file changes so phones pick up the update.
+/* Home Base offline cache. Bump VERSION whenever any file changes so phones pick up the update,
+   and put the same number in app.js and version.json.
    Your saved jobs and clients live in the phone's app storage, not in this cache, so updates never touch them. */
-const VERSION = 'hb-1.8.1';
+const VERSION = 'hb-1.9.0';
 /* The app can't run without CORE, so an update only installs if they all load. EXTRA files are nice to have. */
 const CORE = ['./', './index.html', './app.css', './car.js', './app.js'];
 const EXTRA = ['./manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
@@ -52,6 +53,8 @@ self.addEventListener('message', e => {
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  /* version.json always comes from the site, so the app can tell when it's behind */
+  if (new URL(req.url).pathname.endsWith('/version.json')) return;
   if (req.mode === 'navigate') {
     e.respondWith(caches.match('./index.html').then(r => r || caches.match('./')).then(r => r || fetch(req)));
     return;

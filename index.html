@@ -38,6 +38,10 @@
       <button class="big" data-act="newJob">Log a finished job</button>
       <button class="heroalt" data-act="newExpense">Add an expense: gas, supplies, gear</button>
     </div>
+    <div class="scwrap">
+      <div class="schead"><h2>Shortcuts</h2><button type="button" class="link" data-act="editShortcuts">Edit</button></div>
+      <div class="scgrid" id="scGrid"></div>
+    </div>
     <div class="card" id="upCard" hidden></div>
     <div class="card" id="supCard"></div>
     <div class="card" id="dueCard" hidden></div>
@@ -95,6 +99,11 @@
   <section class="view" id="v-more" hidden>
     <div class="card" id="installCard"></div>
     <div class="card">
+      <h3>Home shortcuts</h3>
+      <p class="muted">Pick the buttons that sit side by side under the green card on Home, like an extra row of tabs.</p>
+      <div class="btnrow"><button type="button" data-act="editShortcuts">Pick your shortcuts</button></div>
+    </div>
+    <div class="card">
       <h3>Your tools</h3>
       <ul class="tools">
         <li><b>Jobs and earnings</b><span class="tag ok">Ready</span></li>
@@ -106,6 +115,7 @@
         <li><b>Send invoices by text or email</b><span class="tag ok">Ready</span></li>
         <li><b>Car checklist</b><span class="tag ok">Ready</span></li>
         <li><b>Stock, shopping list and upgrades</b><span class="tag ok">Ready</span></li>
+        <li><b>Home shortcuts you pick</b><span class="tag ok">Ready</span></li>
       </ul>
       <p class="muted">New tools show up as tabs in this same app, so there is only ever one app to open.</p>
     </div>
@@ -166,7 +176,8 @@
       <p class="muted" id="storageInfo"></p>
       <button class="danger" data-act="eraseAll">Erase everything on this phone</button>
     </div>
-    <p class="muted small center">Home base <span id="ver"></span>. Works with no signal. Nothing leaves your phone unless you save a backup.</p>
+    <p class="muted small center">Home base <span id="ver"></span>. <span id="liveVer"></span> Works with no signal. Nothing leaves your phone unless you save a backup.</p>
+    <p class="center" style="margin-top:-4px"><button type="button" class="link" data-act="checkUpdate">Check for a new version</button></p>
   </section>
 </main>
 
@@ -212,6 +223,21 @@
     <button type="button" class="ghost wide" id="jobCheckBtn" data-act="jobCheck" hidden>Car checklist for this job</button>
     <button type="button" class="danger" id="delJob" data-act="deleteJob" hidden>Delete this job</button>
   </form>
+</div>
+
+<div class="sheet" id="scSheet" hidden>
+  <div class="sheet-body">
+    <div class="sheet-head">
+      <span class="headpad"></span>
+      <b>Home shortcuts</b>
+      <button type="button" class="link strong" data-act="closeSheet">Done</button>
+    </div>
+    <p class="muted" id="scCount"></p>
+    <div id="scPicked" class="sclist"></div>
+    <p class="muted small" id="scFull" hidden>Take one off to add another.</p>
+    <h3 class="sp">Add a shortcut</h3>
+    <div id="scAll" class="sclist"></div>
+  </div>
 </div>
 
 <div class="sheet" id="saveSheet" hidden>
