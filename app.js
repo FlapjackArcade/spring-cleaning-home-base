@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.13.1';
+const VERSION = '1.13.2';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -1799,7 +1799,7 @@ async function freshStart() {
   if (updating) return; updating = true;
   toast('Updating Home Base. Your jobs stay put.');
   await new Promise(r => setTimeout(r, 700)); /* let the last save finish */
-  try { if (navigator.serviceWorker) { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); } } catch (e) {}
+  try { if (navigator.serviceWorker) { const mine = new URL('./', location.href).href, regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.filter(r => r.scope.startsWith(mine)).map(r => r.unregister())); } } catch (e) {}
   try { if (window.caches) { const keys = await caches.keys(); await Promise.all(keys.filter(k => k.startsWith('hb-')).map(k => caches.delete(k))); } } catch (e) {}
   location.reload();
 }
@@ -2696,6 +2696,7 @@ async function askPersist() {
 }
 
 /* ---------- start ---------- */
+const NEW_HOME = 'https://flapjackarcade.github.io/spring-cleaning-home-base/';
 let inFrame = false;
 try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
 (async () => {
@@ -2711,6 +2712,8 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
   if (inFrame) $('#previewBanner').hidden = false;
   /* A copy opened from a GitHub preview link stays frozen at that version, so point to the live app. */
   const pv = location.hostname.match(/^deploy-preview-\d+--(.+)$/);
+  /* 1.13.2: Home Base moved to free GitHub Pages hosting. A copy still opened from Netlify says where to go. */
+  if (!pv && !inFrame && /\.netlify\.app$/.test(location.hostname)) { $('#copyBanner').innerHTML = `Home Base moved to a new free address. Save a backup here first (More, Save a backup), then <a href="${esc(NEW_HOME)}">open the new address</a>, add it to your Home Screen and use Restore.`; $('#copyBanner').hidden = false; }
   if (pv && !inFrame) { const live = 'https://' + pv[1] + '/'; $('#copyBanner').innerHTML = `This is a preview copy, so it won't get new versions. <a href="${esc(live)}">Open the live app</a>, and use More, Save a backup here, then Restore there to bring your jobs.`; $('#copyBanner').hidden = false; }
   if ('serviceWorker' in navigator && !inFrame) {
     try {
