@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.14.0';
+const VERSION = '1.15.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -469,7 +469,7 @@ function saveSaving(e) {
   if (editingSave) S.savings[S.savings.findIndex(x => x.id === s.id)] = s; else S.savings.push(s);
   persist(); closeSheet(); render();
   if (goal && !hadGoal && savedInMonth(mk) >= goal) { toast('You hit your savings goal for ' + new Date().toLocaleDateString('en-US', { month: 'long' }) + '!'); cheer(true); }
-  else toast('Added ' + money(amt) + ' to savings');
+  else { toast('Added ' + money(amt) + ' to savings'); sfx('coin'); }
 }
 function deleteSaving() {
   const s = editingSave; if (!s) return;
@@ -785,6 +785,7 @@ function savePay(e) {
   } else if (d.jobId) { const j = S.jobs.find(x => x.id === d.jobId); if (j && !j.method && payMethod) { j.method = payMethod; j.updatedAt = now(); } }
   persist(); closeSheet(); render();
   toast(added ? `${d.number} paid and added to your jobs: ${money(docTotal(d))}` : `${d.number} marked paid`);
+  sfx('coin'); burst((window.innerWidth || 375) / 2, (window.innerHeight || 700) - 170, 18, .6);
   askPersist();
 }
 async function unpayDoc() {
@@ -2585,19 +2586,21 @@ function hello() {
   $('#hDate').textContent = n.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 }
 const CONF = ['#f2a37b', '#f7d77a', '#7fd19a', '#2b5a40', '#fff4e6', '#ef8f62'];
+const CONF_T = { showroom: ['#8ab4ff', '#2563eb', '#ffffff', '#c7d2fe', '#60a5fa', '#dbe4f0'], garage: ['#c6ff3d', '#e9ff9e', '#ffffff', '#9fd320', '#5a5a62', '#dcff80'] };
 function burst(x, y, n = 36, spread = 1) {
   if (!moving()) return;
   const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
   box.style.transform = `translate(${x}px,${y}px)`;
   for (let i = 0; i < n; i++) {
     const p = document.createElement('i'), a = Math.random() * Math.PI - Math.PI, dist = (90 + Math.random() * 170) * spread;
-    p.style.cssText = `--c:${CONF[i % CONF.length]};--x:${Math.round(Math.cos(a) * dist)}px;--y:${Math.round(Math.sin(a) * dist * .9 - 40)}px;--r:${Math.round(Math.random() * 900 - 450)}deg;--t:${(1.1 + Math.random() * .6).toFixed(2)}s`;
+    p.style.cssText = `--c:${(CONF_T[look.theme] || CONF)[i % CONF.length]};--x:${Math.round(Math.cos(a) * dist)}px;--y:${Math.round(Math.sin(a) * dist * .9 - 40)}px;--r:${Math.round(Math.random() * 900 - 450)}deg;--t:${(1.1 + Math.random() * .6).toFixed(2)}s`;
     if (i % 3 === 0) { p.style.width = '7px'; p.style.height = '7px'; p.style.borderRadius = '50%'; }
     box.appendChild(p);
   }
   document.body.appendChild(box); setTimeout(() => box.remove(), 2000);
 }
 function cheer(big) {
+  sfx(big ? 'sparkle' : 'done'); if (!big) shineSweep();
   const w = window.innerWidth || 375, h = window.innerHeight || 700;
   if (big) { burst(w * .25, h * .45, 34); setTimeout(() => burst(w * .75, h * .4, 34), 160); }
   else burst(w / 2, h - 170, 28, .8);
@@ -2710,6 +2713,12 @@ document.addEventListener('click', async e => {
   else if (act === 'openFind') openFind();
   else if (act === 'findJobs') findJobs();
   else if (act === 'goHome') goView('home');
+  else if (act === 'lookShelf') lookShelf();
+  else if (act === 'lookMode') lookMode();
+  else if (act === 'lookAuto') lookAuto();
+  else if (act === 'lookTheme') lookTheme();
+  else if (act === 'lookSimple') lookSimple();
+  else if (act === 'lookSound') lookSound();
   else if (act === 'hubToggle') hubToggle(t.dataset.g);
   else if (act === 'postJob') openPost(t.dataset.jid);
   else if (act === 'postShare') postShare();
@@ -2872,6 +2881,122 @@ async function askPersist() {
 }
 
 /* ---------- start ---------- */
+/* ---------- 1.15 look and feel: a shelf at the top with day/night, theme, Simple mode and sound ----------
+   Kept in its own small store, not in backups, because how the app looks is a choice for this phone. */
+const LOOK_KEY = 'hb-look';
+const THEMES = [
+  { k: 'sc', n: 'Spring Cleaning', c: ['#1d3b2a', '#f2a37b', '#f7f1e6'], bar: ['#1d3b2a', '#1d3b2a'] },
+  { k: 'showroom', n: 'Showroom', c: ['#10151d', '#8ab4ff', '#ffffff'], bar: ['#10151d', '#0b0f15'] },
+  { k: 'garage', n: 'Garage night', c: ['#1c1c20', '#c6ff3d', '#e9e9e6'], bar: ['#1c1c20', '#0f0f12'] }
+];
+let look = { mode: 'auto', theme: 'sc', simple: false, sound: true };
+try { Object.assign(look, JSON.parse(localStorage.getItem(LOOK_KEY) || '{}')); } catch (e) {}
+if (!THEMES.some(t => t.k === look.theme)) look.theme = 'sc';
+if (!['auto', 'day', 'night'].includes(look.mode)) look.mode = 'auto';
+const darkMQ = (() => { try { return matchMedia('(prefers-color-scheme: dark)'); } catch (e) { return null; } })();
+function phoneDark() { return !!(darkMQ && darkMQ.matches); }
+function isDark() { return look.mode === 'night' || (look.mode === 'auto' && phoneDark()); }
+function saveLook() { try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch (e) {} }
+function applyLook() {
+  const d = document.documentElement, th = THEMES.find(t => t.k === look.theme) || THEMES[0];
+  if (look.theme === 'sc') d.removeAttribute('data-theme'); else d.setAttribute('data-theme', look.theme);
+  d.toggleAttribute('data-dark', isDark());
+  d.toggleAttribute('data-simple', !!look.simple);
+  let m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.setAttribute('content', th.bar[isDark() ? 1 : 0]);
+  renderShelf();
+}
+const LK_IC = {
+  sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 1 1 9.8 3.5a6.8 6.8 0 0 0 10.7 10.7Z"/></svg>',
+  palette: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.3-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8h2.1A4.3 4.3 0 0 0 21 10.7C21 6.4 17 3 12 3Z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15" cy="7.2" r="1.2"/></svg>',
+  simple: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 19 8 6h1.2l4.5 13M5 15h7"/><path d="M15.5 19l3-8.2h.9l3 8.2M16.5 16.5h4.9"/></svg>',
+  soundOn: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a8 8 0 0 1 0 11"/></svg>',
+  soundOff: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>'
+};
+function renderShelf() {
+  const el = $('#lkMode'); if (!el) return;
+  const dk = isDark(), th = THEMES.find(t => t.k === look.theme) || THEMES[0];
+  el.innerHTML = `${dk ? LK_IC.moon : LK_IC.sun}<b>${dk ? 'Night' : 'Day'}</b><span>${look.mode === 'auto' ? 'Matches phone' : 'Tap to switch'}</span>`;
+  el.setAttribute('aria-label', (dk ? 'Night mode' : 'Day mode') + '. Tap for ' + (dk ? 'day' : 'night'));
+  $('#lkTheme').innerHTML = `${LK_IC.palette}<b>${esc(th.n)}</b><span class="sw">${th.c.map(c => `<i style="--c:${c}"></i>`).join('')}</span>`;
+  $('#lkTheme').setAttribute('aria-label', 'Theme: ' + th.n + '. Tap for the next theme');
+  $('#lkSimple').innerHTML = `${LK_IC.simple}<b>Simple</b><span>${look.simple ? 'On' : 'Off'}</span>`;
+  $('#lkSimple').classList.toggle('on', !!look.simple); $('#lkSimple').setAttribute('aria-pressed', !!look.simple);
+  $('#lkSound').innerHTML = `${look.sound ? LK_IC.soundOn : LK_IC.soundOff}<b>Sounds</b><span>${look.sound ? 'On' : 'Off'}</span>`;
+  $('#lkSound').classList.toggle('on', !!look.sound); $('#lkSound').setAttribute('aria-pressed', !!look.sound);
+  $('#lkAuto').hidden = look.mode === 'auto';
+}
+function shelfOpen() { return !$('#lookShelf').hidden; }
+function lookShelf(open) {
+  const want = open === undefined ? !shelfOpen() : !!open;
+  $('#lookShelf').hidden = !want; $('#shelfScrim').hidden = !want;
+  $('#lookTab').setAttribute('aria-expanded', want);
+  if (want) renderShelf();
+}
+function spin(el) { if (!el) return; el.classList.remove('spin'); void el.offsetWidth; el.classList.add('spin'); setTimeout(() => el.classList.remove('spin'), 420); }
+function lookChange(fn, el) { fn(); saveLook(); applyLook(); spin(el); }
+function lookMode() { lookChange(() => { look.mode = isDark() ? 'day' : 'night'; }, $('#lkMode')); }
+function lookAuto() { lookChange(() => { look.mode = 'auto'; }, $('#lkMode')); }
+function lookTheme() { lookChange(() => { const i = THEMES.findIndex(t => t.k === look.theme); look.theme = THEMES[(i + 1) % THEMES.length].k; }, $('#lkTheme')); }
+function lookSimple() { lookChange(() => { look.simple = !look.simple; }, $('#lkSimple')); }
+function lookSound() { lookChange(() => { look.sound = !look.sound; }, $('#lkSound')); if (look.sound) sfx('pop'); }
+/* pull down on the green bar to open the shelf, push it up to close */
+function shelfSwipe() {
+  let st = null;
+  const top = $('.top');
+  top.addEventListener('touchstart', e => { if (e.touches.length !== 1 || e.target.closest('input,select,textarea,.shelfrow')) { st = null; return; } st = { y: e.touches[0].clientY, x: e.touches[0].clientX }; }, { passive: true });
+  top.addEventListener('touchend', e => {
+    if (!st) return; const t = e.changedTouches[0], dy = t.clientY - st.y, dx = Math.abs(t.clientX - st.x); st = null;
+    if (dx > 40) return;
+    if (dy > 32 && !shelfOpen()) lookShelf(true); else if (dy < -32 && shelfOpen()) lookShelf(false);
+  }, { passive: true });
+}
+function lookInit() {
+  if (darkMQ) { const f = () => { if (look.mode === 'auto') applyLook(); }; darkMQ.addEventListener ? darkMQ.addEventListener('change', f) : darkMQ.addListener && darkMQ.addListener(f); }
+  applyLook(); shelfSwipe();
+  /* a quiet tick on taps, when sounds are on */
+  document.addEventListener('click', e => { if (e.target.closest('button,a,.chip,[data-sc]') && !e.target.closest('[data-nosfx]')) sfx('tap'); }, true);
+}
+
+/* little sounds, made on the phone itself, no files. Ambient audio follows the silent switch and doesn't stop music. */
+let actx = null;
+const SFX = {
+  tap: [[1500, 0, .035, 'triangle', .018]],
+  pop: [[660, 0, .09, 'sine', .08], [990, .05, .1, 'sine', .05]],
+  done: [[1046.5, 0, .5, 'sine', .09], [1318.5, .08, .5, 'sine', .08], [1568, .16, .55, 'sine', .07], [2093, .26, .7, 'sine', .06]],
+  coin: [[1975.5, 0, .09, 'triangle', .09], [2637, .07, .35, 'triangle', .08]],
+  sparkle: [[1568, 0, .3, 'sine', .07], [2093, .07, .3, 'sine', .06], [2637, .14, .35, 'sine', .05], [3136, .21, .5, 'sine', .045], [2093, .3, .6, 'sine', .05]]
+};
+function sfx(kind) {
+  if (!look.sound || !SFX[kind]) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    if (!actx) { try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {} actx = new AC(); }
+    if (actx.state === 'suspended') actx.resume();
+    const t0 = actx.currentTime + .01;
+    SFX[kind].forEach(([f, at, dur, type, vol]) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = type; o.frequency.setValueAtTime(f, t0 + at);
+      g.gain.setValueAtTime(.0001, t0 + at); g.gain.exponentialRampToValueAtTime(vol, t0 + at + .012); g.gain.exponentialRampToValueAtTime(.0001, t0 + at + dur);
+      o.connect(g); g.connect(actx.destination); o.start(t0 + at); o.stop(t0 + at + dur + .05);
+    });
+  } catch (e) {}
+}
+/* a shine sweeps across the whole screen, with a few twinkles */
+function shineSweep() {
+  if (!moving()) return;
+  const s = document.createElement('div'); s.className = 'sweep'; s.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(s); setTimeout(() => s.remove(), 1100);
+  const w = window.innerWidth || 375, h = window.innerHeight || 700;
+  for (let i = 0; i < 5; i++) setTimeout(() => {
+    const p = document.createElement('div'); p.className = 'twinkle'; p.setAttribute('aria-hidden', 'true');
+    p.style.left = Math.round(w * (.15 + Math.random() * .7)) + 'px'; p.style.top = Math.round(h * (.18 + Math.random() * .5)) + 'px';
+    p.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 1.5c.6 4.9 2.6 6.9 7.5 7.5-4.9.6-6.9 2.6-7.5 7.5-.6-4.9-2.6-6.9-7.5-7.5 4.9-.6 6.9-2.6 7.5-7.5Z"/></svg>';
+    document.body.appendChild(p); setTimeout(() => p.remove(), 950);
+  }, 120 + i * 110);
+}
+
 const NEW_HOME = 'https://flapjackarcade.github.io/spring-cleaning-home-base/';
 let inFrame = false;
 try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
@@ -2883,6 +3008,7 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
   const top = $('.top'), setTop = () => document.documentElement.style.setProperty('--toph', top.offsetHeight + 'px');
   setTop(); if ('ResizeObserver' in window) new ResizeObserver(setTop).observe(top);
   sheetSwipe();
+  lookInit();
   $('.tabs').addEventListener('click', e => { const a = e.target.closest('a[data-v]'); if (a && a.dataset.v === view) { e.preventDefault(); window.scrollTo({ top: 0, behavior: moving() ? 'smooth' : 'auto' }); } });
   net(); route();
   if (inFrame) $('#previewBanner').hidden = false;
