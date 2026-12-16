@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.13.2';
+const VERSION = '1.14.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -332,6 +332,7 @@ function renderMore() {
   $('#ver').textContent = VERSION;
   $('#remindDays').value = S.settings.remindDays ?? 3;
   document.querySelectorAll('[data-biz]').forEach(i => { i.value = S.settings.biz[i.dataset.biz] ?? ''; });
+  renderSocialLinks();
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   $('#installCard').innerHTML = standalone ? `<h3>Installed on this phone</h3><p class="muted" style="margin:0">It opens from your home screen and works with no signal.</p>` :
@@ -559,6 +560,8 @@ function closeSheet() { if (openEl) openEl.hidden = true; openEl = null; documen
 /* ---------- invoices and quotes ---------- */
 const BIZ_DEFAULT = { name: 'Spring Cleaning', phone: '', email: '', site: '', pay: '', footer: 'Thank you for your business.', quoteDays: 14, desk: '',
   remindText: 'Hi {first}, it\'s {business}. Your next detail is due around {date}. Want me to put you on the schedule?',
+  ig: '', fb: '', tt: '', gb: '', tags: '#mobiledetailing #cardetailing #autodetailing',
+  postText: 'Fresh {service} on a {vehicle}. Before and after.\n\nBook your detail: {site}\n{tags}',
   review: '', reviewText: 'Hi {first}, thanks for having {business} out today! If you\'re happy with how it came out, a quick review would mean a lot{review}. And if a friend needs their car done, I\'d love the referral.' };
 const DOC_LABEL = { invoice: 'Invoice', quote: 'Quote' };
 const STATUS_LABEL = { draft: 'Draft', sent: 'Sent', accepted: 'Accepted', declined: 'Declined', invoiced: 'Invoiced', paid: 'Paid' };
@@ -1921,7 +1924,7 @@ function renderWrapPhotos() {
   const el = $('#wrapPhotos'); if (!el) return;
   const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); if (!j) { el.innerHTML = ''; return; }
   const list = byKind(j.photos || []), hasAfter = list.some(p => p.kind === 'after');
-  el.innerHTML = `<h3 class="sp">Photos</h3>${list.length ? `<div class="phstrip">${stripHtml(list, 'wrap')}</div>` : ''}<div class="btnrow tight"><button type="button" class="${hasAfter ? 'ghost ' : ''}sm" data-act="phAdd" data-phfor="wrap" data-phkind="after">${hasAfter ? 'Add more after photos' : 'Add after photos'}</button>${list.some(p => p.kind !== 'after') ? '' : `<button type="button" class="ghost sm" data-act="phAdd" data-phfor="wrap" data-phkind="before">Add before</button>`}</div>`;
+  el.innerHTML = `<h3 class="sp">Photos</h3>${list.length ? `<div class="phstrip">${stripHtml(list, 'wrap')}</div>` : ''}<div class="btnrow tight"><button type="button" class="${hasAfter ? 'ghost ' : ''}sm" data-act="phAdd" data-phfor="wrap" data-phkind="after">${hasAfter ? 'Add more after photos' : 'Add after photos'}</button>${list.some(p => p.kind !== 'after') ? '' : `<button type="button" class="ghost sm" data-act="phAdd" data-phfor="wrap" data-phkind="before">Add before</button>`}${list.length ? `<button type="button" class="ghost sm" data-act="postJob" data-jid="${esc(j.id)}">Post to social</button>` : ''}</div>`;
   fillThumbs(el);
 }
 function clientPhotos(c) {
@@ -1976,6 +1979,107 @@ async function removePhoto() {
   viewList = phListFor(viewCtx); viewAt = Math.min(viewAt, viewList.length - 1);
   if (!viewList.length) closeViewer(); else drawViewer();
 }
+
+/* ---------- 1.14 posting to social media ----------
+   A web app can't sign in to Instagram or Facebook, so posting goes through the phone's share sheet:
+   Home Base gets the photos and a caption ready, and you pick the app and tap Post there. Nothing posts by itself. */
+const SOCIAL = [
+  ['ig', 'Instagram', h => 'https://instagram.com/' + h],
+  ['fb', 'Facebook', h => 'https://facebook.com/' + h],
+  ['tt', 'TikTok', h => 'https://www.tiktok.com/@' + h],
+  ['gb', 'Google', null]
+];
+function socialUrl(key) {
+  const raw = String(S.settings.biz[key] || '').trim(); if (!raw) return '';
+  const row = SOCIAL.find(x => x[0] === key);
+  if (/^@?[a-z0-9._-]+$/i.test(raw) && !/\.(com|net|org|co|me|page)$/i.test(raw) && row[2]) return row[2](raw.replace(/^@/, ''));
+  return safeUrl(raw);
+}
+function socialLinksHtml() {
+  const l = SOCIAL.map(([k, n]) => [n, socialUrl(k)]).filter(([, u]) => u);
+  return l.length ? `<div class="btnrow tight sociallinks">${l.map(([n, u]) => `<a class="btn ghost sm" href="${esc(u)}" target="_blank" rel="noopener">Open ${esc(n)}</a>`).join('')}</div>` : '';
+}
+function renderSocialLinks() { const el = $('#socialLinks'); if (el) el.innerHTML = socialLinksHtml(); }
+let postJob = null, postSel = [], postFiles = null, postBuild = 0;
+const latestPhotoJob = () => S.jobs.filter(j => (j.photos || []).length).sort((a, b) => (b.date + (b.updatedAt || '')).localeCompare(a.date + (a.updatedAt || '')))[0] || null;
+function postCaption(j) {
+  const b = S.settings.biz, svc = (j.serviceName || 'detail').replace(/\s*\(.*\)\s*$/, '');
+  const t = fillIn(b.postText || BIZ_DEFAULT.postText, { service: svc.toLowerCase(), vehicle: j.vehicle || 'car', site: b.site || '', business: b.name || 'Spring Cleaning', tags: b.tags || '' });
+  return t.split('\n').filter((line, i, a) => !/:\s*$/.test(line) || line.trim() === '').join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function openPost(jobId) {
+  const j = jobId ? S.jobs.find(x => x.id === jobId) : latestPhotoJob();
+  if (!j || !(j.photos || []).length) { toast('Add before or after photos to a job first. Then you can post it.'); return; }
+  postJob = j;
+  const list = byKind(j.photos), before = list.filter(p => p.kind !== 'after'), after = list.filter(p => p.kind === 'after');
+  postSel = [before[0], after[after.length - 1]].filter(Boolean).map(p => p.id);
+  if (!postSel.length) postSel = [list[0].id];
+  $("#postFor").textContent = [j.vehicle, j.serviceName, dayLabel(j.date)].filter(Boolean).join(' · ');
+  $('#postText').value = postCaption(j);
+  $('#postCombo').checked = true;
+  $('#postLinks').innerHTML = socialLinksHtml() ? '<h3 class="sp">Your pages</h3>' + socialLinksHtml() : '<p class="muted small">Add your Instagram, Facebook and TikTok under More, Social media, to open them from here.</p>';
+  renderPostPics(); openSheet('#postSheet');
+}
+function renderPostPics() {
+  const j = postJob; if (!j) return;
+  const list = byKind(j.photos), sel = new Set(postSel);
+  $('#postPics').innerHTML = list.map(p => `<button type="button" class="ppick${sel.has(p.id) ? ' on' : ''}" data-ppick="${esc(p.id)}" aria-pressed="${sel.has(p.id)}"><img data-phid="${esc(p.id)}" alt=""><span>${p.kind === 'after' ? 'After' : 'Before'}</span><i>${sel.has(p.id) ? postSel.indexOf(p.id) + 1 : ''}</i></button>`).join('');
+  fillThumbs($('#postPics'));
+  const chosen = list.filter(p => sel.has(p.id)), both = chosen.some(p => p.kind === 'after') && chosen.some(p => p.kind !== 'after');
+  $('#postComboRow').hidden = !both;
+  preparePost();
+}
+function togglePostPic(id) {
+  postSel = postSel.includes(id) ? postSel.filter(x => x !== id) : [...postSel, id];
+  renderPostPics();
+}
+const dataToFile = (data, name) => { const bin = atob(data.split(',')[1]), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new File([u8], name, { type: 'image/jpeg' }); };
+const imgFrom = src => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+/* one tall picture: before on top, after below, each cropped to fill its half */
+async function comboImage(beforeData, afterData) {
+  const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
+  const x = c.getContext && c.getContext('2d'); if (!x) return null;
+  const [a, b] = await Promise.all([imgFrom(beforeData), imgFrom(afterData)]);
+  const half = 675;
+  [[a, 0, 'BEFORE'], [b, half, 'AFTER']].forEach(([im, top, label]) => {
+    const k = Math.max(1080 / im.naturalWidth, half / im.naturalHeight), w = im.naturalWidth * k, h = im.naturalHeight * k;
+    x.save(); x.beginPath(); x.rect(0, top, 1080, half); x.clip(); x.drawImage(im, (1080 - w) / 2, top + (half - h) / 2, w, h); x.restore();
+    x.font = '800 44px system-ui, -apple-system, sans-serif'; const tw = x.measureText(label).width;
+    x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(28, top + 28, tw + 48, 70); x.fillStyle = '#fff'; x.fillText(label, 52, top + 79);
+  });
+  x.fillStyle = '#fff'; x.fillRect(0, half - 3, 1080, 6);
+  const name = S.settings.biz.name || 'Spring Cleaning';
+  x.font = '700 34px system-ui, -apple-system, sans-serif'; const nw = x.measureText(name).width;
+  x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(1080 - nw - 76, 1350 - 98, nw + 48, 66); x.fillStyle = '#fff'; x.fillText(name, 1080 - nw - 52, 1350 - 52);
+  return c.toDataURL('image/jpeg', 0.86);
+}
+/* Safari only opens the share sheet right after a tap, so the files are made ahead of time */
+async function preparePost() {
+  const n = ++postBuild, j = postJob; postFiles = null;
+  const go = $('#postGo'); go.disabled = !postSel.length; go.textContent = postSel.length ? 'Getting photos ready…' : 'Pick a photo';
+  if (!postSel.length) return;
+  const slug = (j.vehicle || 'car').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+  const recs = (await Promise.all(postSel.map(phGet))).filter(Boolean);
+  if (n !== postBuild) return;
+  const files = recs.map((r, i) => dataToFile(r.data, `spring-cleaning-${slug}-${r.kind}-${i + 1}.jpg`));
+  const before = recs.find(r => r.kind !== 'after'), after = [...recs].reverse().find(r => r.kind === 'after');
+  if ($('#postCombo').checked && before && after) {
+    try { const d = await comboImage(before.data, after.data); if (d) files.unshift(dataToFile(d, `spring-cleaning-${slug}-before-and-after.jpg`)); } catch (e) {}
+  }
+  if (n !== postBuild) return;
+  postFiles = files; go.disabled = false; go.textContent = 'Share ' + plural(files.length, 'photo', 'photos');
+}
+async function copyText(t) { try { await navigator.clipboard.writeText(t); return true; } catch (e) { return false; } }
+async function postShare() {
+  if (!postFiles) return;
+  const text = $('#postText').value.trim(), copied = copyText(text);
+  try {
+    if (navigator.canShare && navigator.canShare({ files: postFiles })) { await navigator.share({ files: postFiles, text }); toast(await copied ? 'Caption copied. Paste it in your post if the app left it out.' : 'Shared.'); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  postFiles.forEach((f, i) => setTimeout(() => { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }, i * 400));
+  toast((await copied ? 'Caption copied. ' : '') + 'This browser can\'t share photos, so they were saved instead.');
+}
+async function postCopy() { toast(await copyText($('#postText').value.trim()) ? 'Caption copied.' : 'Press and hold the caption to copy it.'); }
 /* backups and storage */
 async function photosForBackup() {
   const keep = usedPhotoIds();
@@ -2311,6 +2415,7 @@ const IC = {
   plus: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
   cart: '<path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.8a1 1 0 0 0 1-.8L20 7H6.2"/><circle cx="9.5" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
   box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
+  share: '<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>',
   cal: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   calplus: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M12 12.5v5M9.5 15h5"/>',
   paste: '<path d="M9 3.5h6v3H9z"/><path d="M15 5h3v15H6V5h3M9 12h6M9 16h4"/>',
@@ -2334,6 +2439,7 @@ const SC = {
   taxes: { n: 'Taxes', i: 'tax', sub: () => { const n = taxNumbers(thisYear()); return n.aim ? money(n.put) + ' of ' + money(n.aim) + ' put away' : 'Miles and tax money'; }, go: () => { taxYear = thisYear(); goView('money', '#taxBlock'); } },
   miles: { n: 'Log a drive', i: 'road', sub: () => { const m = sum(milesLog(thisYear()), x => x.miles); return m ? milesText(m) + ' this year' : 'Supply runs and quotes'; }, go: () => openDrive() },
   setAside: { n: 'Set money aside', i: 'plus', sub: () => 'Add to savings', go: () => openSaving() },
+  post: { n: 'Post to social', i: 'share', sub: () => { const j = latestPhotoJob(); return j ? (j.vehicle || 'Latest job') + ' photos' : 'Add job photos first'; }, go: () => openPost() },
   shopping: { n: 'Shopping list', i: 'cart', sub: () => { const n = toGet().length; return n ? n + ' to get' : 'Nothing to get'; }, go: () => openStock('get') },
   stock: { n: 'Stock', i: 'box', sub: () => { if (!S.supplies.length) return 'Set it up'; const low = S.supplies.filter(isLow).length; return low ? low + ' running low' : plural(S.supplies.filter(s => s.own).length, 'thing', 'things') + ' on hand'; }, go: () => openStock('have') },
   upcoming: { n: 'Coming up', i: 'cal', sub: () => { const b = nextBooking(); return b ? 'Next: ' + dayLabel(b.date) : 'Nothing booked'; }, go: () => { jobKind = 'up'; goView('jobs'); } },
@@ -2542,6 +2648,9 @@ document.addEventListener('click', async e => {
   else if (act === 'pvNext') { if (viewAt < viewList.length - 1) { viewAt++; drawViewer(); } }
   else if (act === 'pvClose') closeViewer();
   else if (act === 'pvShare') sharePhoto();
+  else if (act === 'postJob') openPost(t.dataset.jid);
+  else if (act === 'postShare') postShare();
+  else if (act === 'postCopy') postCopy();
   else if (act === 'pvDel') removePhoto();
   else if (act === 'taxYear') { taxYear = t.dataset.y; renderTaxBlock(); }
   else if (act === 'newTax') openTax();
@@ -2667,7 +2776,9 @@ $('#lineRows').addEventListener('input', e => { const row = e.target.closest('[d
 $('#docForm').elements.discount.addEventListener('input', docTotalLive);
 $('#docForm').elements.client.addEventListener('input', refreshDocCars);
 $('#docForm').elements.date.addEventListener('change', e => { if (dform.kind === 'invoice' && !editingDoc) DF().due.value = e.target.value; });
-document.querySelectorAll('[data-biz]').forEach(i => i.addEventListener('input', () => { const k = i.dataset.biz; S.settings.biz[k] = k === 'quoteDays' ? (parseInt(i.value, 10) || 14) : i.value; persist(); }));
+document.querySelectorAll('[data-biz]').forEach(i => i.addEventListener('input', () => { const k = i.dataset.biz; S.settings.biz[k] = k === 'quoteDays' ? (parseInt(i.value, 10) || 14) : i.value; persist(); if (['ig', 'fb', 'tt', 'gb'].includes(k)) renderSocialLinks(); }));
+$('#postPics').addEventListener('click', e => { const b = e.target.closest('[data-ppick]'); if (b) togglePostPic(b.dataset.ppick); });
+$('#postCombo').addEventListener('change', preparePost);
 $('#carRows').addEventListener('input', e => { const row = e.target.closest('[data-carrow]'); const v = row && cars.find(x => x.id === row.dataset.carrow); if (v) v[e.target.dataset.cf] = e.target.value; });
 $('#carRows').addEventListener('change', e => { const row = e.target.closest('[data-carrow]'); const v = row && cars.find(x => x.id === row.dataset.carrow); if (v) v[e.target.dataset.cf] = e.target.value; });
 $('#jobForm').elements.client.addEventListener('input', refreshCars);

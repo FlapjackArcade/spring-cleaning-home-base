@@ -145,6 +145,18 @@
       <label class="field"><span>Booking desk address</span><input data-biz="desk" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="https://"></label>
     </div>
     <div class="card">
+      <h3>Social media</h3>
+      <p class="muted">Add your pages so Home Base can open them and fill in captions. Posting goes through your phone's share sheet, so you pick the app and tap Post yourself.</p>
+      <label class="field"><span>Instagram</span><input data-biz="ig" autocapitalize="off" autocomplete="off" placeholder="@yourname or link"></label>
+      <label class="field"><span>Facebook page</span><input data-biz="fb" autocapitalize="off" autocomplete="off" placeholder="Link to your page"></label>
+      <label class="field"><span>TikTok</span><input data-biz="tt" autocapitalize="off" autocomplete="off" placeholder="@yourname or link"></label>
+      <label class="field"><span>Google business profile</span><input data-biz="gb" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="https://"></label>
+      <label class="field"><span>Hashtags</span><input data-biz="tags" autocapitalize="off" autocomplete="off"></label>
+      <label class="field"><span>Caption</span><textarea data-biz="postText" rows="4"></textarea></label>
+      <p class="muted small">{service} becomes the package, {vehicle} the car, {site} your website, {business} your business name and {tags} your hashtags.</p>
+      <div id="socialLinks"></div>
+    </div>
+    <div class="card">
       <h3>Review requests</h3>
       <p class="muted">After you save a job, Home Base offers this text so you can ask for a review or a referral.</p>
       <label class="field"><span>Your review link</span><input data-biz="review" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="https://"></label>
@@ -258,6 +270,25 @@
     <div id="wrapAsk"></div>
     <div id="wrapPhotos"></div>
     <div class="btnrow" id="wrapMore"></div>
+  </div>
+</div>
+
+<div class="sheet" id="postSheet" hidden>
+  <div class="sheet-body">
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b>Post to social</b>
+      <span class="headpad"></span>
+    </div>
+    <p class="muted small" id="postFor"></p>
+    <h3 class="sp">Photos</h3>
+    <div id="postPics" class="postpics"></div>
+    <label class="tog" id="postComboRow"><input type="checkbox" id="postCombo" checked> <span>Add a before and after picture, one above the other</span></label>
+    <h3 class="sp">Caption</h3>
+    <textarea id="postText" rows="5"></textarea>
+    <p class="muted small">Your client's name stays out of the caption. Instagram and Facebook often drop a shared caption, so Home Base copies it first. Paste it into the post.</p>
+    <div class="btnrow"><button type="button" id="postGo" data-act="postShare">Share</button><button type="button" class="ghost" data-act="postCopy">Copy caption</button></div>
+    <div id="postLinks"></div>
   </div>
 </div>
 

@@ -590,3 +590,16 @@ a.btnlink{flex:1 1 140px;display:flex;align-items:center;justify-content:center;
 /* 1.13.1 product picks */
 .uprow .pick{display:flex;flex-direction:column;gap:2px;margin:0 0 10px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--green2) 8%,transparent);border-left:3px solid var(--green2)}
 .uprow.have .pick{opacity:.75}
+
+/* 1.14 posting to social */
+.postpics{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.ppick{position:relative;padding:0;border:2px solid transparent;border-radius:12px;overflow:hidden;background:var(--line);aspect-ratio:1;cursor:pointer}
+.ppick img{width:100%;height:100%;object-fit:cover;display:block}
+.ppick span{position:absolute;left:6px;bottom:6px;font-size:12px;font-weight:700;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:99px}
+.ppick i{position:absolute;right:6px;top:6px;width:24px;height:24px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.3);color:#fff;font:700 13px/20px system-ui;text-align:center;font-style:normal}
+.ppick.on{border-color:var(--green2)}
+.ppick.on i{background:var(--green2)}
+#postText{width:100%;box-sizing:border-box}
+.tog{display:flex;gap:10px;align-items:center;margin:12px 0 0}
+.tog[hidden]{display:none}
+.sociallinks a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 14px;border-radius:12px;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-weight:600}
