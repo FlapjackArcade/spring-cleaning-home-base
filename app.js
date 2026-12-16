@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.11.0';
+const VERSION = '1.12.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -125,6 +125,8 @@ function migrate(st) {
   st.settings.nextInvoice ||= 1001; st.settings.nextQuote ||= 1001;
   if (!Array.isArray(st.settings.shortcuts)) st.settings.shortcuts = ['savings', 'shopping', 'upcoming', 'quote'];
   st.clients.forEach(c => { c.vehicles ||= []; });
+  st.jobs.forEach(j => { if (j.photos === undefined) return; if (!Array.isArray(j.photos)) { delete j.photos; return; } j.photos = j.photos.filter(p => p && typeof p.id === 'string').map(p => ({ id: p.id, kind: p.kind === 'after' ? 'after' : 'before', at: typeof p.at === 'string' ? p.at : '' })); if (!j.photos.length) delete j.photos; });
+  if (st.timer && st.timer.photos && !Array.isArray(st.timer.photos)) st.timer.photos = [];
   const before = S; S = st;
   st.jobs.forEach(j => {
     if (j.clientId && clientById(j.clientId)) return;
@@ -184,7 +186,7 @@ function savedInMonth(key) {
 
 /* ---------- rendering ---------- */
 function jobRow(j) {
-  const bits = [shortDate(j.date), j.vehicle || sizeName(j.size), jobService(j)].filter(Boolean);
+  const bits = [shortDate(j.date), j.vehicle || sizeName(j.size), jobService(j), (j.photos || []).length ? plural(j.photos.length, 'photo', 'photos') : ''].filter(Boolean);
   return `<button class="job" data-job="${esc(j.id)}"><b>${esc(j.client || 'No name')}</b><span class="amt">${money(total(j))}</span><span class="sub">${esc(bits.join(' · '))}</span></button>`;
 }
 function sortedJobs() { return [...S.jobs].sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || '')); }
@@ -342,7 +344,10 @@ async function storageInfo() {
   const n = (k, a, b) => k + ' ' + (k === 1 ? a : b);
   let t = `${n(S.jobs.length, 'job', 'jobs')}, ${n(S.bookings.length, 'booking', 'bookings')}, ${n(S.clients.length, 'client', 'clients')}, ${n(S.docs.length, 'invoice or quote', 'invoices and quotes')}, ${n(S.expenses.length, 'expense', 'expenses')}, ${n(S.checks.length, 'car checklist', 'car checklists')}, ${n(S.supplies.length, 'supply', 'supplies')} and ${n(S.savings.length, 'savings entry', 'savings entries')}, saved on this phone only.`;
   try { if (navigator.storage && navigator.storage.persisted && await navigator.storage.persisted()) t += ' The phone has marked this storage as kept.'; } catch (e) {}
+  const ps = await photoStats();
+  if (ps.n) t += ` Photos: ${ps.n}, about ${ps.mb || 0.1} MB. Backups include them, so the file is bigger.`;
   $('#storageInfo').textContent = t;
+  const lite = $('#liteBackup'); if (lite) lite.hidden = !ps.n;
 }
 
 function render() {
@@ -396,7 +401,8 @@ function openJob(j, forClient) {
   setJobTime(jobMins(j));
   f.miles.value = j && j.miles ? j.miles : '';
   const oneCar = !j && forClient && forClient.vehicles.length === 1 ? forClient.vehicles[0] : null;
-  form = { size: j ? j.size || 'sedan' : oneCar && oneCar.size ? oneCar.size : 'sedan', addons: j ? (j.addons || []).map(a => a.id) : [], method: j ? j.method || '' : '', amountTouched: !!j, fromTimer: false, milesGuess: false };
+  form = { size: j ? j.size || 'sedan' : oneCar && oneCar.size ? oneCar.size : 'sedan', addons: j ? (j.addons || []).map(a => a.id) : [], method: j ? j.method || '' : '', amountTouched: !!j, fromTimer: false, milesGuess: false, photos: j ? (j.photos || []).map(p => ({ ...p })) : [] };
+  renderFormPhotos();
   if (!j) jobMilesGuess();
   $('#sheetTitle').textContent = j ? 'Edit job' : 'Log a job';
   $('#delJob').hidden = !j;
@@ -424,6 +430,7 @@ function saveJob(e) {
   };
   const mins = Math.round(num(f.hrs.value) * 60 + num(f.mins.value)); if (mins > 0) j.minutes = mins;
   const mi = mi1(num(f.miles.value)); if (mi > 0) j.miles = mi;
+  if (form.photos && form.photos.length) j.photos = form.photos.map(p => ({ id: p.id, kind: p.kind, at: p.at }));
   const c = ensureClient(j.client, j.vehicle, j.size);
   if (c) { j.clientId = c.id; j.client = c.name; }
   let planNote = '';
@@ -518,8 +525,9 @@ function openClient(c) {
     $('#clientTop').innerHTML = `<div class="stats4"><div><small>Spent</small><b>${money(st.spent)}</b></div><div><small>Jobs</small><b>${st.js.length}</b></div><div><small>Last visit</small><b>${st.last ? esc(parse(st.last).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })) : 'None'}</b></div><div><small>Per job</small><b>${money(st.js.length ? st.spent / st.js.length : 0)}</b></div></div>
       ${st.next || st.booked ? `<p class="${st.due ? '' : 'muted'}" style="margin:10px 0 0"><span class="badge${st.due ? ' due' : ''}" style="margin:0 6px 0 0">${st.due ? 'Due' : st.booked ? 'Booked' : 'Plan'}</span>${esc(dueText(st))}${st.due ? ` · <button type="button" class="link small" style="min-height:0;font-size:14px" data-act="skipDue" data-cid="${esc(c.id)}">Skip this time</button>` : ''}</p>` : ''}
       <div class="actions">${acts}</div>`;
+    renderClientPhotos(c);
     $('#clientJobs').innerHTML = st.js.length ? `<h3 class="sp">Jobs</h3><div class="list">${st.js.map(jobRow).join('')}</div>` : '';
-  } else { $('#clientTop').innerHTML = ''; $('#clientJobs').innerHTML = ''; }
+  } else { $('#clientTop').innerHTML = ''; $('#clientJobs').innerHTML = ''; renderClientPhotos(null); }
   openSheet('#clientSheet');
 }
 function saveClient(e) {
@@ -1322,9 +1330,10 @@ async function giveFile(name, text, type) {
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); return true;
   } catch (e) { toast('This screen can\'t save files. Open the installed app to save a backup.'); return false; }
 }
-async function exportJson() {
-  const ok = await giveFile('home-base-backup-' + stamp() + '.json', JSON.stringify({ app: 'spring-cleaning-home-base', exportedAt: now(), ...S }, null, 1), 'application/json');
-  if (ok) { S.settings.lastBackup = now(); persist(); render(); toast('Backup file ready. Keep it in Files or iCloud Drive.'); }
+async function exportJson(withPhotos = true) {
+  const photos = withPhotos ? await photosForBackup() : [];
+  const ok = await giveFile('home-base-backup-' + stamp() + '.json', JSON.stringify({ app: 'spring-cleaning-home-base', exportedAt: now(), ...S, photos }, null, 1), 'application/json');
+  if (ok) { if (withPhotos) S.settings.lastBackup = now(); persist(); render(); toast(withPhotos ? 'Backup file ready' + (photos.length ? ', with ' + plural(photos.length, 'photo', 'photos') : '') + '. Keep it in Files or iCloud Drive.' : 'Backup file ready, without photos. Keep a full backup too.'); }
 }
 function exportCsv() {
   const head = ['Date', 'Client', 'Vehicle', 'Size', 'Service', 'Add-ons', 'Amount', 'Tip', 'Total', 'Paid by', 'To savings', 'Minutes', 'Miles', 'Notes'];
@@ -1384,7 +1393,8 @@ async function importFile(file) {
   if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, remindDays: Number.isFinite(Number(st.remindDays)) && st.remindDays !== null ? Number(st.remindDays) : S.settings.remindDays, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
   if (empty && data.settings) { const p = Number(data.settings.taxPct); if (Number.isFinite(p) && p >= 0 && p <= 60) S.settings.taxPct = p; const mr = data.settings.mileRates; if (mr && typeof mr === 'object' && !Array.isArray(mr)) S.settings.mileRates = Object.fromEntries(Object.entries(mr).filter(([k, v]) => /^\d{4}$/.test(k) && typeof v === 'number' && v > 0 && v < 5)); }
   if (empty && data.settings && Array.isArray(data.settings.shortcuts)) S.settings.shortcuts = cleanShortcuts(data.settings.shortcuts);
-  persist(); render(); toast(`Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'}, ${ax} ${ax === 1 ? 'expense' : 'expenses'}${ak ? ', ' : ' and '}${as} savings ${as === 1 ? 'entry' : 'entries'}${ak ? ` and ${ak} car ${ak === 1 ? 'checklist' : 'checklists'}` : ''}.`);
+  const ap = await restorePhotos(data.photos);
+  persist(); render(); toast(`${ap ? 'Restored ' + plural(ap, 'photo', 'photos') + '. ' : ''}Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'}, ${ax} ${ax === 1 ? 'expense' : 'expenses'}${ak ? ', ' : ' and '}${as} savings ${as === 1 ? 'entry' : 'entries'}${ak ? ` and ${ak} car ${ak === 1 ? 'checklist' : 'checklists'}` : ''}.`);
 }
 
 /* ---------- price list editing ---------- */
@@ -1733,6 +1743,180 @@ async function checkLive(manual) {
   freshStart();
 }
 
+/* ---------- 1.12 before and after photos ----------
+   Pictures live in their own IndexedDB database ('homebase-photos'), not in the saved state, so the state stays small.
+   A job keeps a list of { id, kind, at }. Photos taken while the timer runs ride on S.timer until the job is saved.
+   Unused pictures (a job form that was cancelled) are cleaned up the next time the app opens. */
+const PH = 'photos', PH_MAX = 1600, PH_THUMB = 320;
+const thumbs = new Map();
+let pickFor = null, viewList = [], viewAt = 0, viewCtx = null;
+let phDb = null;
+function phdb() {
+  if (phDb) return phDb;
+  phDb = new Promise((res, rej) => {
+    if (!('indexedDB' in window)) return rej(new Error('no idb'));
+    const r = indexedDB.open('homebase-photos', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(PH, { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }).catch(e => { phDb = null; throw e; });
+  return phDb;
+}
+async function phStore(mode) { const db = await phdb(); return db.transaction(PH, mode).objectStore(PH); }
+const reqP = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+async function phPut(rec) { const st = await phStore('readwrite'); await reqP(st.put(rec)); thumbs.set(rec.id, rec.thumb); }
+async function phGet(id) { try { return await reqP((await phStore('readonly')).get(id)); } catch (e) { return null; } }
+async function phDel(id) { thumbs.delete(id); try { await reqP((await phStore('readwrite')).delete(id)); } catch (e) {} }
+async function phAll() { try { return await reqP((await phStore('readonly')).getAll()); } catch (e) { return []; } }
+async function phThumb(id) {
+  if (thumbs.has(id)) return thumbs.get(id);
+  const r = await phGet(id); const t = r ? r.thumb || r.data : ''; if (t) thumbs.set(id, t); return t;
+}
+function usedPhotoIds() {
+  const ids = new Set();
+  S.jobs.forEach(j => (j.photos || []).forEach(p => ids.add(p.id)));
+  ((S.timer && S.timer.photos) || []).forEach(p => ids.add(p.id));
+  return ids;
+}
+async function sweepPhotos() {
+  try {
+    const keep = usedPhotoIds(), st = await phStore('readwrite'), keys = await reqP(st.getAllKeys());
+    keys.filter(k => !keep.has(k)).forEach(k => st.delete(k));
+  } catch (e) {}
+}
+/* shrink a picture from the camera to a phone-friendly JPEG and a small thumbnail */
+function loadImg(file) {
+  return new Promise((res, rej) => { const u = URL.createObjectURL(file), im = new Image(); im.onload = () => res([im, u]); im.onerror = () => { URL.revokeObjectURL(u); rej(new Error('img')); }; im.src = u; });
+}
+async function shrinkImage(file) {
+  const [im, u] = await loadImg(file);
+  try {
+    const draw = max => { const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c; };
+    const big = draw(PH_MAX);
+    return { data: big.toDataURL('image/jpeg', 0.82), thumb: draw(PH_THUMB).toDataURL('image/jpeg', 0.7), w: big.width, h: big.height };
+  } finally { URL.revokeObjectURL(u); }
+}
+function pickPhotos(target, kind) {
+  if (!('indexedDB' in window)) { toast('This browser can\'t keep photos. Open Home Base from its home screen icon.'); return; }
+  pickFor = { target, kind };
+  const inp = $('#photoPick'); inp.value = ''; inp.click();
+}
+async function addPicked(files) {
+  const pf = pickFor; pickFor = null; if (!pf || !files.length) return;
+  const list = pf.target === 'timer' ? (tmr() ? (S.timer.photos ||= []) : null) : pf.target === 'form' ? form.photos : (wrapJob && S.jobs.find(j => j.id === wrapJob.id)) ? (S.jobs.find(j => j.id === wrapJob.id).photos ||= []) : null;
+  if (!list) return;
+  let added = 0;
+  if (files.length > 1) toast('Adding ' + files.length + ' photos…');
+  for (const f of files) {
+    if (!/^image\//.test(f.type || 'image/')) continue;
+    try {
+      const p = await shrinkImage(f), id = uid(), at = now();
+      await phPut({ id, kind: pf.kind, at, data: p.data, thumb: p.thumb, w: p.w, h: p.h });
+      list.push({ id, kind: pf.kind, at }); added++;
+    } catch (e) {}
+  }
+  if (!added) { toast('That photo couldn\'t be added. Try taking it again.'); return; }
+  if (pf.target === 'wrap') { const j = S.jobs.find(x => x.id === wrapJob.id); if (j) j.updatedAt = now(); }
+  if (pf.target !== 'form') persist();
+  askPersist();
+  toast(plural(added, pf.kind + ' photo', pf.kind + ' photos') + ' added' + (pf.target === 'form' ? '. Save the job to keep ' + (added === 1 ? 'it' : 'them') + '.' : '.'));
+  if (pf.target === 'form') renderFormPhotos(); else if (pf.target === 'wrap') renderWrapPhotos(); else renderTimer();
+}
+function stripHtml(list, ctx) {
+  return list.map((p, i) => `<button type="button" class="phthumb" data-phview="${i}" data-phctx="${ctx}" aria-label="${esc(p.kind === 'after' ? 'After' : 'Before')} photo"><img data-phid="${esc(p.id)}" alt=""><span>${p.kind === 'after' ? 'After' : 'Before'}</span></button>`).join('');
+}
+function fillThumbs(root) {
+  (root || document).querySelectorAll('img[data-phid]').forEach(async im => { if (im.getAttribute('src')) return; const t = await phThumb(im.dataset.phid); if (t) im.src = t; else im.closest('.phthumb')?.classList.add('gone'); });
+}
+const byKind = list => [...list.filter(p => p.kind !== 'after'), ...list.filter(p => p.kind === 'after')];
+function renderFormPhotos() {
+  const el = $('#jobPhotos'); if (!el) return;
+  const list = byKind(form.photos || []);
+  el.innerHTML = (list.length ? `<div class="phstrip">${stripHtml(list, 'form')}</div>` : '') +
+    `<div class="btnrow tight"><button type="button" class="ghost sm" data-act="phAdd" data-phfor="form" data-phkind="before">Add before</button><button type="button" class="ghost sm" data-act="phAdd" data-phfor="form" data-phkind="after">Add after</button></div>` +
+    (list.length ? '' : `<p class="muted small" style="margin:6px 0 0">Before photos show any damage that was already there. After photos are good for your booking site.</p>`);
+  fillThumbs(el);
+}
+function renderWrapPhotos() {
+  const el = $('#wrapPhotos'); if (!el) return;
+  const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); if (!j) { el.innerHTML = ''; return; }
+  const list = byKind(j.photos || []), hasAfter = list.some(p => p.kind === 'after');
+  el.innerHTML = `<h3 class="sp">Photos</h3>${list.length ? `<div class="phstrip">${stripHtml(list, 'wrap')}</div>` : ''}<div class="btnrow tight"><button type="button" class="${hasAfter ? 'ghost ' : ''}sm" data-act="phAdd" data-phfor="wrap" data-phkind="after">${hasAfter ? 'Add more after photos' : 'Add after photos'}</button>${list.some(p => p.kind !== 'after') ? '' : `<button type="button" class="ghost sm" data-act="phAdd" data-phfor="wrap" data-phkind="before">Add before</button>`}</div>`;
+  fillThumbs(el);
+}
+function clientPhotos(c) {
+  return S.jobs.filter(j => j.clientId === c.id && (j.photos || []).length).sort((a, b) => b.date.localeCompare(a.date)).flatMap(j => byKind(j.photos).map(p => ({ ...p, jobId: j.id })));
+}
+function renderClientPhotos(c) {
+  const el = $('#clientPhotos'); if (!el) return;
+  const list = c ? clientPhotos(c) : [];
+  el.innerHTML = list.length ? `<h3 class="sp">Photos</h3><div class="phstrip">${stripHtml(list.slice(0, 24), 'client')}</div>${list.length > 24 ? `<p class="muted small" style="margin:6px 0 0">${list.length - 24} more on their older jobs.</p>` : ''}` : '';
+  fillThumbs(el);
+}
+/* full screen viewer, drawn over whatever sheet is open */
+function phListFor(ctx) {
+  if (ctx === 'form') return byKind(form.photos || []);
+  if (ctx === 'wrap') { const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); return j ? byKind(j.photos || []) : []; }
+  if (ctx === 'client') return editingClient ? clientPhotos(editingClient).slice(0, 24) : [];
+  return [];
+}
+async function openViewer(ctx, i) {
+  viewCtx = ctx; viewList = phListFor(ctx); viewAt = Math.max(0, Math.min(i, viewList.length - 1));
+  if (!viewList.length) return;
+  $('#photoView').hidden = false; await drawViewer();
+}
+function photoJob(p) { return p.jobId ? S.jobs.find(j => j.id === p.jobId) : viewCtx === 'wrap' ? wrapJob : viewCtx === 'form' ? editingJob : null; }
+async function drawViewer() {
+  const p = viewList[viewAt]; if (!p) { closeViewer(); return; }
+  const rec = await phGet(p.id), j = photoJob(p);
+  const im = $('#pvImg'); im.src = rec ? rec.data : ''; im.alt = (p.kind === 'after' ? 'After' : 'Before') + ' photo';
+  const when = new Date(p.at || Date.now());
+  $('#pvCap').textContent = [(p.kind === 'after' ? 'After' : 'Before'), j && j.client, when.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ', ' + when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })].filter(Boolean).join(' · ');
+  $('#pvCount').textContent = viewList.length > 1 ? (viewAt + 1) + ' of ' + viewList.length : '';
+  $('#pvPrev').disabled = viewAt === 0; $('#pvNext').disabled = viewAt >= viewList.length - 1;
+  $('#pvDel').hidden = viewCtx === 'client';
+  if (!rec) $('#pvCap').textContent += ' · This photo is missing from this phone.';
+}
+function closeViewer() { $('#photoView').hidden = true; $('#pvImg').removeAttribute('src'); viewList = []; }
+async function sharePhoto() {
+  const p = viewList[viewAt], rec = p && await phGet(p.id); if (!rec) return;
+  try {
+    const bin = atob(rec.data.split(',')[1]), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const j = photoJob(p), name = ['spring-cleaning', p.kind, j && j.client ? j.client.replace(/[^a-z0-9]+/gi, '-').toLowerCase() : '', (p.at || '').slice(0, 10)].filter(Boolean).join('-') + '.jpg';
+    const file = new File([u8], name, { type: 'image/jpeg' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+    const a = document.createElement('a'); a.href = rec.data; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) { if (!e || e.name !== 'AbortError') toast('Press and hold the photo to save or share it.'); }
+}
+async function removePhoto() {
+  const p = viewList[viewAt]; if (!p) return;
+  if (!await confirmBox('Remove this ' + (p.kind === 'after' ? 'after' : 'before') + ' photo?', 'Remove')) return;
+  if (viewCtx === 'form') { form.photos = form.photos.filter(x => x.id !== p.id); renderFormPhotos(); }
+  else if (viewCtx === 'wrap') { const j = S.jobs.find(x => x.id === wrapJob.id); if (j) { j.photos = (j.photos || []).filter(x => x.id !== p.id); j.updatedAt = now(); persist(); await phDel(p.id); } renderWrapPhotos(); }
+  viewList = phListFor(viewCtx); viewAt = Math.min(viewAt, viewList.length - 1);
+  if (!viewList.length) closeViewer(); else drawViewer();
+}
+/* backups and storage */
+async function photosForBackup() {
+  const keep = usedPhotoIds();
+  return (await phAll()).filter(r => keep.has(r.id)).map(({ id, kind, at, data, thumb, w, h }) => ({ id, kind, at, data, thumb, w, h }));
+}
+async function restorePhotos(list) {
+  if (!Array.isArray(list)) return 0;
+  let n = 0;
+  for (const r of list) {
+    if (!r || typeof r.id !== 'string' || typeof r.data !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(r.data)) continue;
+    if (await phGet(r.id)) continue;
+    try { await phPut({ id: r.id, kind: r.kind === 'after' ? 'after' : 'before', at: typeof r.at === 'string' ? r.at : now(), data: r.data, thumb: typeof r.thumb === 'string' && /^data:image\//.test(r.thumb) ? r.thumb : r.data, w: r.w || 0, h: r.h || 0 }); n++; } catch (e) {}
+  }
+  return n;
+}
+async function photoStats() {
+  const keep = usedPhotoIds(), all = (await phAll()).filter(r => keep.has(r.id));
+  return { n: all.length, mb: Math.round(sum(all, r => (r.data || '').length * 0.75 + (r.thumb || '').length * 0.75) / 1e5) / 10 };
+}
+async function clearPhotos() { thumbs.clear(); try { await reqP((await phStore('readwrite')).clear()); } catch (e) {} }
+
 /* ---------- 1.11 miles and taxes ----------
    Business miles on each job and for other drives, money put aside for taxes, and a year summary for tax time.
    These are estimates to plan with. The mileage rate and the set-aside percent can be changed on the Money tab. */
@@ -1929,7 +2113,8 @@ function pauseTimer() {
   persist(); renderTimer();
 }
 async function stopTimer() {
-  if (!tmr() || !await confirmBox('Stop the timer without logging a job?', 'Stop')) return;
+  const np = tmr() ? (S.timer.photos || []).length : 0;
+  if (!tmr() || !await confirmBox('Stop the timer without logging a job?' + (np ? ' Its ' + plural(np, 'photo goes', 'photos go') + ' too.' : ''), 'Stop')) return;
   S.timer = null; persist(); renderTimer(); renderShortcuts();
 }
 function setJobTime(m) { const f = F(); f.hrs.value = m ? Math.floor(m / 60) : ''; f.mins.value = m ? m % 60 : ''; }
@@ -1938,8 +2123,9 @@ function finishTimer() {
   const m = Math.max(1, Math.round(timerMs(t) / 60000));
   const b = t.bookingId && bookingById(t.bookingId);
   if (b && b.status === 'booked') { openBooking(b); bookingDone(); }
-  else { if (openEl) closeSheet(); openJob(); if (t.client) { F().client.value = t.client; refreshCars(); } }
+  else { if (openEl) closeSheet(); openJob(); if (t.client) { F().client.value = t.client; refreshCars(); jobMilesGuess(); } }
   setJobTime(m); form.fromTimer = true;
+  if ((t.photos || []).length) { form.photos = [...form.photos, ...t.photos.filter(p => !form.photos.some(x => x.id === p.id))]; renderFormPhotos(); }
 }
 function renderTimer() {
   const bar = $('#timerBar'); if (!bar) return;
@@ -1954,7 +2140,7 @@ function renderTimer() {
   const who = t.client ? firstName(t.client) : '';
   bar.className = 'timerbar on' + (t.pausedAt ? ' paused' : '');
   bar.innerHTML = `<div class="tleft"><small>${t.pausedAt ? 'Paused' : 'On the job'}${who ? ' · ' + esc(who) : ''}</small><b id="tClock">${clock(timerMs(t))}</b></div>
-    <button type="button" class="tbtn" data-act="pauseTimer">${t.pausedAt ? 'Resume' : 'Pause'}</button><button type="button" class="tbtn fin" data-act="finishTimer">Finish</button>
+    <button type="button" class="tbtn cam" data-act="phAdd" data-phfor="timer" data-phkind="before" aria-label="Take a before photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>${(t.photos || []).length ? `<i>${t.photos.length}</i>` : ''}</button><button type="button" class="tbtn" data-act="pauseTimer">${t.pausedAt ? 'Resume' : 'Pause'}</button><button type="button" class="tbtn fin" data-act="finishTimer">Finish</button>
     <button type="button" class="tstop" data-act="stopTimer" aria-label="Stop the timer without logging">✕</button>`;
   if (!t.pausedAt) renderTimer._i = setInterval(() => { const el = $('#tClock'); if (!el || !tmr()) { clearInterval(renderTimer._i); return; } el.textContent = clock(timerMs()); }, 1000);
 }
@@ -2000,6 +2186,7 @@ function renderWrap() {
     (hasLink ? '' : `<p class="muted small" style="margin:6px 2px 0">Add your review link under More and it goes in this text.</p>`) +
     `<p class="muted small" style="margin:6px 2px 0">Nothing sends by itself. Text opens Messages for you to send.</p>`;
   const inv = S.docs.find(d => d.jobId === j.id && d.kind === 'invoice');
+  renderWrapPhotos();
   $('#wrapMore').innerHTML = `<button type="button" class="ghost" data-act="wrapInvoice">${inv ? 'Open its invoice' : 'Make a receipt'}</button><button type="button" class="ghost" data-act="wrapEdit">Edit the job</button>`;
 }
 function wrapPlan(p) {
@@ -2217,7 +2404,7 @@ document.addEventListener('toggle', e => {
   if (d.open) ckOpen.add(d.dataset.sec); else ckOpen.delete(d.dataset.sec);
 }, true);
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-sup],[data-stab],[data-skind],[data-sown],[data-son],[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar],[data-sc],[data-drive],[data-taxset]');
+  const t = e.target.closest('[data-sup],[data-stab],[data-skind],[data-sown],[data-son],[data-part],[data-cv],[data-ckv],[data-ckvi],[data-side],[data-pkg],[data-dirt],[data-act],[data-job],[data-save],[data-exp],[data-ecat],[data-client],[data-car],[data-size],[data-addon-chip],[data-method],[data-p],[data-doc],[data-dk],[data-dsize],[data-dcar],[data-pmethod],[data-booking],[data-jk],[data-bsize],[data-baddon],[data-bcar],[data-sc],[data-drive],[data-taxset],[data-phview]');
   if (!t) return;
   if (t.dataset.sc) { const sc = SC[t.dataset.sc]; if (sc) sc.go(); return; }
   if (t.dataset.sup) { openSupEdit(supById(t.dataset.sup)); return; }
@@ -2237,6 +2424,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.car) { const c = clientByName(F().client.value), v = c && c.vehicles.find(x => x.id === t.dataset.car); if (v) { F().vehicle.value = v.desc; if (v.size) form.size = v.size; refreshSheet(); } return; }
   if (t.dataset.save) { openSaving(S.savings.find(s => s.id === t.dataset.save)); return; }
   if (t.dataset.exp) { openExpense(S.expenses.find(x => x.id === t.dataset.exp)); return; }
+  if (t.dataset.phview != null) { openViewer(t.dataset.phctx, +t.dataset.phview); return; }
   if (t.dataset.drive) { const d = S.drives.find(x => x.id === t.dataset.drive); if (d) openDrive(d); return; }
   if (t.dataset.taxset) { const x = S.taxSet.find(y => y.id === t.dataset.taxset); if (x) openTax(x); return; }
   if (t.dataset.ecat) { expCat = t.dataset.ecat; expChips(); return; }
@@ -2268,6 +2456,12 @@ document.addEventListener('click', async e => {
   else if (act === 'wrapCopy') wrapCopy();
   else if (act === 'wrapInvoice') { const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); if (j) { closeSheet(); editingJob = j; invoiceFromJob(); } }
   else if (act === 'wrapMiles') wrapMiles();
+  else if (act === 'phAdd') pickPhotos(t.dataset.phfor, t.dataset.phkind === 'after' ? 'after' : 'before');
+  else if (act === 'pvPrev') { if (viewAt > 0) { viewAt--; drawViewer(); } }
+  else if (act === 'pvNext') { if (viewAt < viewList.length - 1) { viewAt++; drawViewer(); } }
+  else if (act === 'pvClose') closeViewer();
+  else if (act === 'pvShare') sharePhoto();
+  else if (act === 'pvDel') removePhoto();
   else if (act === 'taxYear') { taxYear = t.dataset.y; renderTaxBlock(); }
   else if (act === 'newTax') openTax();
   else if (act === 'newDrive') openDrive();
@@ -2355,6 +2549,7 @@ document.addEventListener('click', async e => {
   else if (act === 'invoiceFromJob') invoiceFromJob();
   else if (act === 'deleteSaving') { if (await confirmBox('Delete this savings entry?', 'Delete')) deleteSaving(); }
   else if (act === 'exportJson') exportJson();
+  else if (act === 'exportJsonLite') exportJson(false);
   else if (act === 'exportCsv') exportCsv();
   else if (act === 'addService') { S.settings.services.push({ id: uid(), name: 'New service', prices: { sedan: null, two: null, three: null } }); persist(); renderMore(); }
   else if (act === 'addAddon') { S.settings.addons.push({ id: uid(), name: 'New add-on', price: 0 }); persist(); renderMore(); }
@@ -2362,7 +2557,7 @@ document.addEventListener('click', async e => {
   else if (act === 'delAddon') { const id = t.closest('[data-addon]').dataset.addon; S.settings.addons = S.settings.addons.filter(a => a.id !== id); persist(); renderMore(); }
   else if (act === 'eraseAll') {
     if (await confirmBox('Erase every job, savings entry and price on this phone? Save a backup first if you might want them.', 'Erase')) {
-      S = freshState(); persist(); render(); toast('Everything on this phone was erased.');
+      S = freshState(); await clearPhotos(); persist(); render(); toast('Everything on this phone was erased.');
     }
   }
 });
@@ -2370,6 +2565,7 @@ $('#jobForm').addEventListener('submit', saveJob);
 $('#saveForm').addEventListener('submit', saveSaving);
 $('#expForm').addEventListener('submit', saveExpense);
 $('#driveForm').addEventListener('submit', saveDrive);
+$('#photoPick').addEventListener('change', e => addPicked([...(e.target.files || [])]));
 $('#taxForm').addEventListener('submit', saveTax);
 $('#taxBlock').addEventListener('change', setTaxInputs);
 $('#jobForm').elements.client.addEventListener('input', jobMilesGuess);
@@ -2402,7 +2598,10 @@ $('#goalInput').addEventListener('input', e => { S.settings.goal = num(e.target.
 $('#weekStart').addEventListener('change', e => { S.settings.weekStart = Number(e.target.value); persist(); });
 $('#importFile').addEventListener('change', e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; });
 document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheet(); }));
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#confirm').hidden) $('#confirmNo').click(); else closeSheet(); } });
+document.addEventListener('keydown', e => {
+  if (!$('#photoView').hidden && $('#confirm').hidden) { if (e.key === 'Escape') closeViewer(); else if (e.key === 'ArrowLeft' && viewAt > 0) { viewAt--; drawViewer(); } else if (e.key === 'ArrowRight' && viewAt < viewList.length - 1) { viewAt++; drawViewer(); } return; }
+  if (e.key === 'Escape') { if (!$('#confirm').hidden) $('#confirmNo').click(); else closeSheet(); }
+});
 window.addEventListener('hashchange', route);
 const net = () => { $('#netPill').hidden = navigator.onLine; };
 window.addEventListener('online', net); window.addEventListener('offline', net);
@@ -2420,6 +2619,7 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
   const saved = await load();
   S = migrate(saved && saved.settings ? saved : freshState());
   if (!saved || saved.v !== 6) persist();
+  sweepPhotos();
   const top = $('.top'), setTop = () => document.documentElement.style.setProperty('--toph', top.offsetHeight + 'px');
   setTop(); if ('ResizeObserver' in window) new ResizeObserver(setTop).observe(top);
   sheetSwipe();
