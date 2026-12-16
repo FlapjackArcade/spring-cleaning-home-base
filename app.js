@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.15.0';
+const VERSION = '1.15.1';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -2959,27 +2959,34 @@ function lookInit() {
   document.addEventListener('click', e => { if (e.target.closest('button,a,.chip,[data-sc]') && !e.target.closest('[data-nosfx]')) sfx('tap'); }, true);
 }
 
-/* little sounds, made on the phone itself, no files. Ambient audio follows the silent switch and doesn't stop music. */
-let actx = null;
+/* little sounds, made on the phone itself, no files. Ambient audio follows the silent switch and doesn't stop music.
+   1.15.1: lower and warmer. Taps are a soft wooden thock, rewards are low marimba-like notes, all through a gentle
+   low-pass filter so nothing is bright or twangy. Each note: [pitch, start, length, wave, volume, pitch it slides to]. */
+let actx = null, sfxOut = null;
 const SFX = {
-  tap: [[1500, 0, .035, 'triangle', .018]],
-  pop: [[660, 0, .09, 'sine', .08], [990, .05, .1, 'sine', .05]],
-  done: [[1046.5, 0, .5, 'sine', .09], [1318.5, .08, .5, 'sine', .08], [1568, .16, .55, 'sine', .07], [2093, .26, .7, 'sine', .06]],
-  coin: [[1975.5, 0, .09, 'triangle', .09], [2637, .07, .35, 'triangle', .08]],
-  sparkle: [[1568, 0, .3, 'sine', .07], [2093, .07, .3, 'sine', .06], [2637, .14, .35, 'sine', .05], [3136, .21, .5, 'sine', .045], [2093, .3, .6, 'sine', .05]]
+  tap: [[170, 0, .075, 'sine', .07, 88], [340, 0, .025, 'sine', .012, 170]],
+  pop: [[262, 0, .13, 'sine', .07, 220], [349, .06, .16, 'sine', .05, 294]],
+  done: [[131, 0, .9, 'sine', .045], [262, 0, .55, 'sine', .075], [330, .1, .55, 'sine', .065], [392, .2, .6, 'sine', .06], [523, .32, .95, 'sine', .055]],
+  coin: [[440, 0, .12, 'sine', .065, 415], [659, .08, .5, 'sine', .055]],
+  sparkle: [[196, 0, 1, 'sine', .04], [392, 0, .45, 'sine', .06], [494, .09, .45, 'sine', .055], [587, .18, .5, 'sine', .05], [784, .28, .9, 'sine', .045]]
 };
 function sfx(kind) {
   if (!look.sound || !SFX[kind]) return;
   try {
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-    if (!actx) { try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {} actx = new AC(); }
+    if (!actx) {
+      try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {}
+      actx = new AC();
+      try { sfxOut = actx.createBiquadFilter(); sfxOut.type = 'lowpass'; sfxOut.frequency.value = 1400; sfxOut.Q.value = .5; sfxOut.connect(actx.destination); } catch (e) { sfxOut = null; }
+    }
     if (actx.state === 'suspended') actx.resume();
-    const t0 = actx.currentTime + .01;
-    SFX[kind].forEach(([f, at, dur, type, vol]) => {
+    const t0 = actx.currentTime + .01, out = sfxOut || actx.destination, soft = kind === 'tap' ? .004 : .018;
+    SFX[kind].forEach(([f, at, dur, type, vol, f2]) => {
       const o = actx.createOscillator(), g = actx.createGain();
       o.type = type; o.frequency.setValueAtTime(f, t0 + at);
-      g.gain.setValueAtTime(.0001, t0 + at); g.gain.exponentialRampToValueAtTime(vol, t0 + at + .012); g.gain.exponentialRampToValueAtTime(.0001, t0 + at + dur);
-      o.connect(g); g.connect(actx.destination); o.start(t0 + at); o.stop(t0 + at + dur + .05);
+      if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + at + dur * .6);
+      g.gain.setValueAtTime(.0001, t0 + at); g.gain.exponentialRampToValueAtTime(vol, t0 + at + soft); g.gain.exponentialRampToValueAtTime(.0001, t0 + at + dur);
+      o.connect(g); g.connect(out); o.start(t0 + at); o.stop(t0 + at + dur + .05);
     });
   } catch (e) {}
 }
