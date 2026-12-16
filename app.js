@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.13.0';
+const VERSION = '1.13.1';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -1478,6 +1478,27 @@ const EXTRAS = [
   ['rig', 'Van or trailer, set up by job stage', 'tool', 'count', 'Everything in its own spot, heavy things low. One guide puts a full van setup at $3,000 to $8,000.']
 ].map(([key, name, kind, unit, why]) => ({ key, name, kind, unit, why, size: unit === 'oz' ? 16 : 0, low: unit === 'oz' ? 4 : 0, per: 0 }));
 const catOf = k => CATALOG.find(c => c.key === k) || UPGRADES.find(c => c.key === k) || EXTRAS.find(c => c.key === k);
+/* 1.13.1: product picks for the build list, chosen by ingredient and cost per use (research Dec 15). [product, how to mix, why it works, price and where seen] */
+const PICKS = {
+  apc: ['Meguiar\'s D101 All Purpose Cleaner', '10:1 for light jobs, 4:1 for dirty ones', 'Mildly alkaline with no lye, and one gallon makes about 10. Wipe it dry and keep it off screens. For leather-heavy interiors, Koch-Chemie Pol Star is pH neutral at 6:1.', '$22.99 a gallon at Autogeek'],
+  fabric: ['P&S Extractor Shampoo', '2 oz per gallon', 'pH neutral and low foam, so it rinses out without leaving fabric stiff.', '$27.99 a gallon at Detailed Image'],
+  glass: ['Stoner Invisible Glass', 'Ready to use', 'No ammonia, soap, scent or dye, so it\'s safe on tint and doesn\'t streak.', 'Harbor Freight carries it'],
+  wheel: ['P&S Brake Buster', 'Up to 5:1', 'No acid, so it\'s safe on every factory wheel finish and on rubber.', 'About $11 a pint'],
+  soap: ['Optimum No Rinse', '1 oz in 2 gallons to wash, 16:1 as a quick detailer, 64:1 as clay lube', 'Washes with no hose and no runoff into the street. Use distilled water if your tap water is hard.', 'Price not checked yet'],
+  dressing: ['Meguiar\'s D170 Hyper Dressing', '1:1 for shine, 4:1 for satin', 'Water based, and works on tires, trim and inside plastic. Wipe off the extra so it doesn\'t fling.', '$59.99 a gallon or $19.99 for 32 oz'],
+  towels: ['Costco Kirkland microfiber, 36-pack', '', 'Cheap and fine for interiors, wheels and glass. They can leave fine scratches on soft paint, so keep them off paint.', 'Costco'],
+  dryer: ['A 70/30 edgeless drying towel', '', 'The softer blend and no stitched edge are safe on paint, where the Costco towels aren\'t.', 'Price not checked yet'],
+  sealant: ['No proven pick yet', '', 'I couldn\'t find an independent test of the store spray sealants, so this one is open.', ''],
+  odor: ['P&S Terminator', 'Ready to use. Let it sit 3 to 5 minutes', 'An enzyme cleaner, so it breaks down the source instead of covering the smell. Fabric and carpet only, not leather or vinyl. Skip fragrance bombs, since heat brings masked smells back.', '$11.80 a pint'],
+  protect: ['303 Aerospace Protectant', 'Use it straight', 'Matte UV block. Lasts about 6 to 8 weeks inside, and one Arizona detailer got about 3 months on a dash. Keep it off glass.', ''],
+  leather: ['Koch-Chemie Pol Star, then 303 Aerospace', 'Pol Star at 6:1', 'Car leather today is coated, so oil conditioners just sit on top. A pH-neutral cleaner and a water-based protectant are what it needs.', 'Pol Star price not checked yet'],
+  iron: ['McKee\'s 37 or another thioglycolate iron remover', 'Ready to use', 'Thioglycolate is the ingredient that dissolves iron, the same one IronX uses. Detailers say McKee\'s is cheaper by the gallon.', ''],
+  extractor: ['Bissell SpotClean Pro', 'Plain water in the tank, shampoo sprayed on separately', 'Handles seats and mats well, but it isn\'t built for all-day use. Vacuum first.', '$99.99 at Walmart, out of stock on Dec 15'],
+  air: ['A cordless blower on your drill\'s battery', '', 'One battery for both tools, so you carry fewer chargers.', ''],
+  steamer: ['McCulloch canister steamer', '', 'The value pick in The Drive\'s test.', 'Most car steamers cost $100 to $200'],
+  proext: ['Mytee Tempo heated extractor', '', 'A heated pro extractor. Worth it once the jobs pay for it.', '$967 at Detail King']
+};
+const pickOf = k => k && PICKS[k];
 /* the four build levels, from a starter kit to a full mobile rig. [key, note that replaces the usual why] */
 const LEVELS = [
   { name: 'Starter kit', sub: 'Covers all three packages. Roughly $300 to $500, from typical prices.', items: [['vac'], ['rags'], ['drill', 'Stiff brushes for mats, carpet and tires, soft ones for seats. Keep them off paint.'], ['brushes'], ['squeegee'],
@@ -1616,14 +1637,15 @@ function supRow(s) {
 }
 function getRow(s) {
   const c = s.key && catOf(s.key);
-  const why = s.own ? `Low: ${amt(s, s.have)} left` : (c && c.why) || KINDS[s.kind];
+  const p = !s.own && pickOf(s.key), why = s.own ? `Low: ${amt(s, s.have)} left` : p && p[0] !== 'No proven pick yet' ? 'Pick: ' + p[0] + (p[3] ? ', ' + p[3] : '') : (c && c.why) || KINDS[s.kind];
   return `<div class="suprow"><button type="button" class="supname" data-sup="${esc(s.id)}"><b>${esc(s.name)}</b><span class="muted small">${esc(why)}</span></button><button type="button" class="sm" data-act="supGot" data-sid="${esc(s.id)}">Got it</button></div>`;
 }
 function buildRow([key, note]) {
   const u = catOf(key), s = supByKey(key), why = note || u.why;
   const state = s ? (s.own ? '<span class="tag ok">Have it</span>' : '<span class="tag">On your list</span>') :
     `<div class="mini"><button type="button" class="sm" data-act="upAdd" data-key="${key}">Add to list</button><button type="button" class="ghost sm" data-act="upHave" data-key="${key}">I have it</button></div>`;
-  return `<div class="uprow${s && s.own ? ' have' : ''}"><b>${esc(s ? s.name : u.name)}</b>${why ? `<p class="muted small">${esc(why)}</p>` : ''}${state}</div>`;
+  const p = pickOf(key), pick = p ? `<div class="pick"><span class="small">Pick: <b>${esc(p[0])}</b></span>${p[1] ? `<span class="small">Mix: ${esc(p[1])}</span>` : ''}<span class="muted small">${esc(p[2])}</span>${p[3] ? `<span class="muted small">${esc(p[3])}</span>` : ''}</div>` : '';
+  return `<div class="uprow${s && s.own ? ' have' : ''}"><b>${esc(s ? s.name : u.name)}</b>${why ? `<p class="muted small">${esc(why)}</p>` : ''}${pick}${state}</div>`;
 }
 let buildLvl = -1;
 function renderBuild() {
@@ -1718,7 +1740,7 @@ function supRefill(s) {
   toast(s.name + ' refilled' + (s.size ? ' to ' + amt(s, s.size) : '') + '.', 'Undo', undo);
 }
 async function supCopy() {
-  const text = 'Detailing shopping list\n' + toGet().map(s => '- ' + s.name + (s.own ? ' (running low)' : '')).join('\n');
+  const text = 'Detailing shopping list\n' + toGet().map(s => { const p = pickOf(s.key); return '- ' + s.name + (s.own ? ' (running low)' : '') + (p && p[0] !== 'No proven pick yet' ? ' (pick: ' + p[0] + ')' : ''); }).join('\n');
   try { await navigator.clipboard.writeText(text); toast('Shopping list copied. Paste it in Notes or Reminders.'); }
   catch (e) { toast('Copying didn\'t work on this phone.'); }
 }
