@@ -90,6 +90,7 @@
     <div class="card" id="hourBlock"></div>
     <div class="card" id="expBlock"></div>
     <div class="card" id="savingsBlock"></div>
+    <div class="card" id="taxBlock"></div>
   </section>
 
   <section class="view" id="v-stock" hidden>
@@ -119,6 +120,7 @@
         <li><b>Stock, shopping list and upgrades</b><span class="tag ok">Ready</span></li>
         <li><b>Home shortcuts you pick</b><span class="tag ok">Ready</span></li>
         <li><b>Job timer and finish-a-job screen</b><span class="tag ok">Ready</span></li>
+        <li><b>Miles and taxes</b><span class="tag ok">Ready</span></li>
       </ul>
       <p class="muted">New tools show up as tabs in this same app, so there is only ever one app to open.</p>
     </div>
@@ -177,6 +179,7 @@
         <button class="ghost" data-act="exportCsv">Jobs spreadsheet</button>
         <button class="ghost" data-act="exportClientsCsv">Clients spreadsheet</button>
         <button class="ghost" data-act="exportExpCsv">Expenses spreadsheet</button>
+        <button class="ghost" data-act="exportMilesCsv">Mileage log</button>
       </div>
       <label class="filebtn">Restore from a backup file<input type="file" id="importFile" accept=".json,application/json"></label>
       <p class="muted small">Restoring adds jobs and clients from the file to what is already here. Nothing gets doubled up.</p>
@@ -228,6 +231,7 @@
     <div class="field"><span>Time on the job</span>
       <div class="grid2"><label class="field tight"><input name="hrs" type="number" inputmode="numeric" min="0" max="24" step="1" placeholder="0" aria-label="Hours"><small>hours</small></label>
         <label class="field tight"><input name="mins" type="number" inputmode="numeric" min="0" max="59" step="1" placeholder="0" aria-label="Minutes"><small>minutes</small></label></div></div>
+    <label class="field"><span>Miles driven for this job</span><input name="miles" type="number" inputmode="decimal" min="0" step="0.1" placeholder="Round trip"></label>
     <label class="field"><span>Put toward savings ($)</span>
       <div class="inline"><input name="saved" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"><button type="button" class="ghost sm" data-act="save20">20%</button><button type="button" class="ghost sm" data-act="save30">30%</button></div></label>
     <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Pet hair in back, wants monthly, gate code is on their text"></textarea></label>
@@ -281,6 +285,42 @@
     </div>
     <label class="field"><span>Note</span><input name="note" autocomplete="off" placeholder="e.g. From kitchen paycheck"></label>
     <button type="button" class="danger" id="delSave" data-act="deleteSaving" hidden>Delete this entry</button>
+  </form>
+</div>
+
+<div class="sheet" id="driveSheet" hidden>
+  <form id="driveForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b id="driveTitle">Log a drive</b>
+      <button type="submit" class="link strong">Save</button>
+    </div>
+    <p class="muted">For business driving that isn't one job, like a supply run or driving out to look at a car for a quote. Miles for a job go on the job.</p>
+    <div class="grid2">
+      <label class="field"><span>Date</span><input name="date" type="date" required></label>
+      <label class="field"><span>Miles</span><input name="miles" type="number" inputmode="decimal" min="0" step="0.1" placeholder="Round trip" required></label>
+    </div>
+    <label class="field"><span>What for</span><input name="note" autocomplete="off" placeholder="e.g. Supply run to the auto parts store"></label>
+    <button type="submit" class="savebig">Save drive</button>
+    <button type="button" class="danger" id="delDrive" data-act="deleteDrive" hidden>Delete this drive</button>
+  </form>
+</div>
+
+<div class="sheet" id="taxSheet" hidden>
+  <form id="taxForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b>Money for taxes</b>
+      <button type="submit" class="link strong">Save</button>
+    </div>
+    <p class="muted">Money you moved somewhere safe for taxes, like a separate savings account. It's kept apart from your savings goal.</p>
+    <div class="grid2">
+      <label class="field"><span>Date</span><input name="date" type="date" required></label>
+      <label class="field"><span>Amount ($)</span><input name="amount" type="number" inputmode="decimal" min="0" step="0.01" required></label>
+    </div>
+    <label class="field"><span>Note</span><input name="note" autocomplete="off" placeholder="e.g. Moved to tax savings"></label>
+    <button type="submit" class="savebig">Save</button>
+    <button type="button" class="danger" id="delTax" data-act="deleteTax" hidden>Delete this entry</button>
   </form>
 </div>
 
