@@ -31,6 +31,7 @@
   <section class="view" id="v-home">
     <div class="hero">
       <div class="hello"><b id="hHello">Hello</b><span id="hDate"></span></div>
+      <div class="timerbar idle" id="timerBar"></div>
       <div class="hero-row">
         <div><small>This week</small><strong id="hWeek">$0</strong><span id="hWeekJobs">0 jobs</span></div>
         <div><small>This month</small><strong id="hMonth">$0</strong><span id="hMonthJobs">0 jobs</span></div>
@@ -86,6 +87,7 @@
     <div class="card"><h3 id="barsTitle">Last 8 weeks</h3><div id="bars" class="bars"></div>
       <p class="barkey muted small" id="barsKey" hidden><i class="k1"></i>What you kept <i class="k2"></i>Went to expenses</p></div>
     <div class="card" id="breakdown"></div>
+    <div class="card" id="hourBlock"></div>
     <div class="card" id="expBlock"></div>
     <div class="card" id="savingsBlock"></div>
   </section>
@@ -116,6 +118,7 @@
         <li><b>Car checklist</b><span class="tag ok">Ready</span></li>
         <li><b>Stock, shopping list and upgrades</b><span class="tag ok">Ready</span></li>
         <li><b>Home shortcuts you pick</b><span class="tag ok">Ready</span></li>
+        <li><b>Job timer and finish-a-job screen</b><span class="tag ok">Ready</span></li>
       </ul>
       <p class="muted">New tools show up as tabs in this same app, so there is only ever one app to open.</p>
     </div>
@@ -136,6 +139,13 @@
       <h3>Booking desk</h3>
       <p class="muted">Paste the web address of the page where you see new bookings. Home Base then shows a button to open it, so you can copy bookings and paste them in.</p>
       <label class="field"><span>Booking desk address</span><input data-biz="desk" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="https://"></label>
+    </div>
+    <div class="card">
+      <h3>Review requests</h3>
+      <p class="muted">After you save a job, Home Base offers this text so you can ask for a review or a referral.</p>
+      <label class="field"><span>Your review link</span><input data-biz="review" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="https://"></label>
+      <label class="field"><span>Review text</span><textarea data-biz="reviewText" rows="4"></textarea></label>
+      <p class="muted small">{first} becomes their first name, {business} your business name, and {review} your review link. Nothing sends by itself: the text opens in Messages for you to send.</p>
     </div>
     <div class="card">
       <h3>Repeat clients</h3>
@@ -215,6 +225,9 @@
       <label class="field"><span>Tip ($)</span><input name="tip" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
     </div>
     <div class="field"><span>Paid by</span><div class="chips" id="methodChips"></div></div>
+    <div class="field"><span>Time on the job</span>
+      <div class="grid2"><label class="field tight"><input name="hrs" type="number" inputmode="numeric" min="0" max="24" step="1" placeholder="0" aria-label="Hours"><small>hours</small></label>
+        <label class="field tight"><input name="mins" type="number" inputmode="numeric" min="0" max="59" step="1" placeholder="0" aria-label="Minutes"><small>minutes</small></label></div></div>
     <label class="field"><span>Put toward savings ($)</span>
       <div class="inline"><input name="saved" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"><button type="button" class="ghost sm" data-act="save20">20%</button><button type="button" class="ghost sm" data-act="save30">30%</button></div></label>
     <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Pet hair in back, wants monthly, gate code is on their text"></textarea></label>
@@ -223,6 +236,20 @@
     <button type="button" class="ghost wide" id="jobCheckBtn" data-act="jobCheck" hidden>Car checklist for this job</button>
     <button type="button" class="danger" id="delJob" data-act="deleteJob" hidden>Delete this job</button>
   </form>
+</div>
+
+<div class="sheet" id="wrapSheet" hidden>
+  <div class="sheet-body">
+    <div class="sheet-head">
+      <span class="headpad"></span>
+      <b>Job done</b>
+      <button type="button" class="link strong" data-act="closeSheet">Done</button>
+    </div>
+    <div id="wrapTop"></div>
+    <div id="wrapNext"></div>
+    <div id="wrapAsk"></div>
+    <div class="btnrow" id="wrapMore"></div>
+  </div>
 </div>
 
 <div class="sheet" id="scSheet" hidden>
