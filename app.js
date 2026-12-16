@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.8.1';
+const VERSION = '1.8.2';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -1677,6 +1677,44 @@ function useBlock(ch) {
     : '<p class="muted small">Nothing counted yet. It adds up as parts turn green.</p>');
 }
 
+/* ---------- 1.8.2 staying up to date ----------
+   version.json says which version is published. The offline cache never keeps it, so even an old copy reads the
+   real answer. If this copy is older and the normal update doesn't take over within a few seconds, clear the
+   app's offline files (never your jobs, which live in separate storage) and load the newest version. */
+const verNum = v => String(v || '').split('.').map(n => parseInt(n, 10) || 0);
+function newerThan(a, b) { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; }
+async function liveVersion() {
+  try { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return null; const j = await r.json(); return typeof j.version === 'string' ? j.version : null; } catch (e) { return null; }
+}
+let updating = false, lastLive = 0;
+async function freshStart() {
+  if (updating) return; updating = true;
+  toast('Updating Home Base. Your jobs stay put.');
+  await new Promise(r => setTimeout(r, 700)); /* let the last save finish */
+  try { if (navigator.serviceWorker) { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); } } catch (e) {}
+  try { if (window.caches) { const keys = await caches.keys(); await Promise.all(keys.filter(k => k.startsWith('hb-')).map(k => caches.delete(k))); } } catch (e) {}
+  location.reload();
+}
+async function checkLive(manual) {
+  if (inFrame || updating) return;
+  if (!manual && Date.now() - lastLive < 60000) return; lastLive = Date.now();
+  if (navigator.onLine === false) { if (manual) toast('No signal right now. Try again when you have service.'); return; }
+  const live = await liveVersion();
+  if (!live) { if (manual) toast('Couldn\'t reach the Home Base site. Try again in a minute.'); return; }
+  $('#liveVer').textContent = newerThan(live, VERSION) ? 'Version ' + live + ' is out.' : 'This is the newest version.';
+  if (!newerThan(live, VERSION)) { if (manual) toast('You have the newest version, ' + VERSION + '.'); return; }
+  /* give the normal update a chance first */
+  try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) {}
+  if (!manual) {
+    await new Promise(r => setTimeout(r, 8000));
+    const last = +localStorage.getItem('hbFresh') || 0;
+    if (Date.now() - last < 10 * 60000) return; /* tried a few minutes ago; don't loop */
+    localStorage.setItem('hbFresh', String(Date.now()));
+  }
+  if (openEl) { toast('Version ' + live + ' is ready. Tap Update when you\'re done with this form.', 'Update', freshStart); return; }
+  freshStart();
+}
+
 /* ---------- 1.8 motion and fun ---------- */
 function moving() {
   try { return !!(window.requestAnimationFrame && window.matchMedia && matchMedia('(prefers-reduced-motion: no-preference)').matches); } catch (e) { return false; }
@@ -1800,6 +1838,7 @@ document.addEventListener('click', async e => {
   const act = t.dataset.act;
   if (act === 'newJob') openJob();
   else if (act === 'closeSheet') closeSheet();
+  else if (act === 'checkUpdate') checkLive(true);
   else if (act === 'openCheck') { const b = bookingById(t.dataset.bid); if (b) openCheck({ booking: b }); }
   else if (act === 'bookingCheck') { const b = editingBooking; if (b) openCheck({ booking: b }, () => openBooking(bookingById(b.id) || b)); }
   else if (act === 'jobCheck') { const j = editingJob; if (j) openCheck({ job: j }, () => openJob(S.jobs.find(x => x.id === j.id) || j)); }
@@ -1966,5 +2005,7 @@ try { inFrame = window.top !== window; } catch (e) { inFrame = true; }
       });
     } catch (e) {}
   }
+  checkLive(false);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLive(false); });
 })();
 }

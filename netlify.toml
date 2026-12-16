@@ -7,3 +7,19 @@
   for = "/sw.js"
   [headers.values]
     Cache-Control = "no-cache"
+
+# The published version number. The app checks it to notice when a phone's copy is behind.
+[[headers]]
+  for = "/version.json"
+  [headers.values]
+    Cache-Control = "no-store"
+
+# The page itself: always ask the site whether there's a newer one.
+[[headers]]
+  for = "/"
+  [headers.values]
+    Cache-Control = "no-cache"
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache"
