@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -189,7 +189,7 @@ function sortedJobs() { return [...S.jobs].sort((a, b) => b.date.localeCompare(a
 
 function renderHome() {
   const wk = jobsBetween(...weekRange()), mo = jobsBetween(...monthRange());
-  hello(); renderShortcuts(); countUp($('#hWeek'), sum(wk, total)); $('#hWeekJobs').textContent = wk.length + (wk.length === 1 ? ' job' : ' jobs');
+  hello(); renderTimer(); renderShortcuts(); countUp($('#hWeek'), sum(wk, total)); $('#hWeekJobs').textContent = wk.length + (wk.length === 1 ? ' job' : ' jobs');
   countUp($('#hMonth'), sum(mo, total)); $('#hMonthJobs').textContent = mo.length + (mo.length === 1 ? ' job' : ' jobs');
   const wr = weekRange(), mr = monthRange();
   if (expBetween(...wr).length) $('#hWeekJobs').textContent += ' · kept ' + moneyS(keptBetween(...wr));
@@ -303,6 +303,7 @@ function renderMoney() {
   const months = [];
   for (let i = -5; i <= 0; i++) { const [m] = monthRange(i); const k = ymd(m).slice(0, 7); months.push([k, savedInMonth(k)]); }
   const allTime = sum(entries, e => e.amount);
+  renderHourBlock();
   $('#savingsBlock').innerHTML = savingsSummary() + `
     <div class="kv" style="margin-top:14px"><div><small>Saved so far, all time</small><b>${money(allTime)}</b></div><div><small>Goal per month</small><b>${money(S.settings.goal || 0)}</b></div></div>
     <div class="rows">${months.map(([k, v]) => `<div><span>${esc(monthName(k, false))}</span><span>${money(v)}${S.settings.goal ? (v >= S.settings.goal ? ' ✓' : '') : ''}</span></div>`).reverse().join('')}</div>
@@ -389,8 +390,9 @@ function openJob(j, forClient) {
   f.tip.value = j && j.tip ? j.tip : '';
   f.saved.value = j && j.saved ? j.saved : '';
   f.notes.value = j ? j.notes || '' : '';
+  setJobTime(jobMins(j));
   const oneCar = !j && forClient && forClient.vehicles.length === 1 ? forClient.vehicles[0] : null;
-  form = { size: j ? j.size || 'sedan' : oneCar && oneCar.size ? oneCar.size : 'sedan', addons: j ? (j.addons || []).map(a => a.id) : [], method: j ? j.method || '' : '', amountTouched: !!j };
+  form = { size: j ? j.size || 'sedan' : oneCar && oneCar.size ? oneCar.size : 'sedan', addons: j ? (j.addons || []).map(a => a.id) : [], method: j ? j.method || '' : '', amountTouched: !!j, fromTimer: false };
   $('#sheetTitle').textContent = j ? 'Edit job' : 'Log a job';
   $('#delJob').hidden = !j;
   const inv = j && S.docs.find(d => d.jobId === j.id && d.kind === 'invoice');
@@ -415,6 +417,7 @@ function saveJob(e) {
     addons: form.addons.map(id => S.settings.addons.find(a => a.id === id) || (old && (old.addons || []).find(a => a.id === id))).filter(Boolean).map(a => ({ id: a.id, name: a.name, price: a.price || 0 })),
     amount: num(f.amount.value), tip: num(f.tip.value), method: form.method, saved: num(f.saved.value), notes: f.notes.value.trim()
   };
+  const mins = Math.round(num(f.hrs.value) * 60 + num(f.mins.value)); if (mins > 0) j.minutes = mins;
   const c = ensureClient(j.client, j.vehicle, j.size);
   if (c) { j.clientId = c.id; j.client = c.name; }
   let planNote = '';
@@ -422,7 +425,9 @@ function saveJob(e) {
   if (old) S.jobs[S.jobs.findIndex(x => x.id === old.id)] = j; else S.jobs.push(j);
   const pb = !old && pendingBooking && bookingById(pendingBooking.id);
   if (pb) { Object.assign(pb, { status: 'done', jobId: j.id, updatedAt: now() }); S.checks.forEach(ch => { if (ch.bookingId === pb.id && !ch.jobId) { ch.jobId = j.id; ch.updatedAt = now(); } }); pendingBooking = null; }
+  if (!old && form.fromTimer) S.timer = null;
   persist(); closeSheet(); render();
+  if (!old) openWrap(j);
   toast((old ? 'Job updated' : (pb ? 'Booking done. Job saved: ' : 'Job saved: ') + money(total(j))) + planNote);
   if (!old) cheer(false);
   askPersist();
@@ -539,7 +544,8 @@ function closeSheet() { if (openEl) openEl.hidden = true; openEl = null; documen
 
 /* ---------- invoices and quotes ---------- */
 const BIZ_DEFAULT = { name: 'Spring Cleaning', phone: '', email: '', site: '', pay: '', footer: 'Thank you for your business.', quoteDays: 14, desk: '',
-  remindText: 'Hi {first}, it\'s {business}. Your next detail is due around {date}. Want me to put you on the schedule?' };
+  remindText: 'Hi {first}, it\'s {business}. Your next detail is due around {date}. Want me to put you on the schedule?',
+  review: '', reviewText: 'Hi {first}, thanks for having {business} out today! If you\'re happy with how it came out, a quick review would mean a lot{review}. And if a friend needs their car done, I\'d love the referral.' };
 const DOC_LABEL = { invoice: 'Invoice', quote: 'Quote' };
 const STATUS_LABEL = { draft: 'Draft', sent: 'Sent', accepted: 'Accepted', declined: 'Declined', invoiced: 'Invoiced', paid: 'Paid' };
 let docKind = 'invoice', editingDoc = null, payingDoc = null;
@@ -890,7 +896,7 @@ function renderUpCard() {
   if (card.hidden) return;
   const todays = list.filter(b => b.date === t), show = (todays.length ? todays : list).slice(0, 3);
   const head = todays.length ? `Today · ${todays.length} ${todays.length === 1 ? 'booking' : 'bookings'}` : list.length ? 'Next booking' : 'Bookings to wrap up';
-  const ckRow = b => { const ch = checkForBooking(b), cc = ch && checkCounts(ch); return `<div class="duerow">${bookingRow(b)}<div class="mini"><button type="button" class="ckmini" data-act="openCheck" data-bid="${esc(b.id)}">${ckDots(ch)}${cc && cc.any ? 'Car checklist · ' + esc(cc.short) : 'Start the car checklist'}</button></div>${bookingWarnShort(b)}</div>`; };
+  const ckRow = b => { const ch = checkForBooking(b), cc = ch && checkCounts(ch); return `<div class="duerow">${bookingRow(b)}<div class="mini">${b.date === today() && !tmr() ? `<button type="button" class="tmini" data-act="startTimer" data-bid="${esc(b.id)}">Start job</button>` : ''}<button type="button" class="ckmini" data-act="openCheck" data-bid="${esc(b.id)}">${ckDots(ch)}${cc && cc.any ? 'Car checklist · ' + esc(cc.short) : 'Start the car checklist'}</button></div>${bookingWarnShort(b)}</div>`; };
   card.innerHTML = `<h3 style="margin:0">${esc(head)}</h3><div class="duelist">${show.map(b => (todays.length ? ckRow(b) : `<div class="muted small" style="margin:2px 2px -4px">${esc(dayLabel(b.date))}</div>` + bookingRow(b))).join('')}</div>` +
     (late.length ? `<p class="small" style="margin:10px 0 0"><a href="#jobs" data-act="showUp">${late.length} past ${late.length === 1 ? 'booking isn\'t' : 'bookings aren\'t'} marked done yet</a></p>` : '');
 }
@@ -1067,6 +1073,7 @@ function openBooking(b, opts = {}) {
     $('#bookTop').innerHTML = `<p class="muted" style="margin:8px 0 0">${esc(dayLabel(b.date))}${b.time ? ' at ' + esc(time12(b.time)) : ''}${b.status === 'cancelled' ? ' · Cancelled' : b.status === 'done' ? ' · Done' : ''}${b.serviceName && !S.settings.services.some(s => s.id === b.serviceId) ? ' · Booked as "' + esc(b.serviceName) + '"' : ''}</p>${links ? `<div class="actions">${links}</div>` : ''}`;
     const acts = [];
     if (b.status !== 'cancelled') { const bc = checkForBooking(b), cc = bc && checkCounts(bc); acts.push(`<button type="button" class="ckbtn" data-act="bookingCheck">${cc && cc.any ? 'Car checklist · ' + cc.short : 'Open the car checklist'}</button>`); }
+    if (b.status === 'booked' && !tmr()) acts.push(`<button type="button" class="ghost" data-act="startTimer" data-bid="${esc(b.id)}">Start the job timer</button>`);
     if (b.status === 'booked') acts.push(`<button type="button" class="peach" data-act="bookingDone">Done: log the job</button>`, `<button type="button" class="ghost" data-act="bookingQuote">Make a quote</button>`, `<button type="button" class="ghost" data-act="cancelBooking">Client cancelled</button>`);
     else if (b.status === 'done' && b.jobId && S.jobs.some(j => j.id === b.jobId)) acts.push(`<button type="button" class="ghost" data-act="bookingJob">Open the job</button>`);
     else acts.push(`<button type="button" class="ghost" data-act="rebook">Put back on the schedule</button>`);
@@ -1314,9 +1321,9 @@ async function exportJson() {
   if (ok) { S.settings.lastBackup = now(); persist(); render(); toast('Backup file ready. Keep it in Files or iCloud Drive.'); }
 }
 function exportCsv() {
-  const head = ['Date', 'Client', 'Vehicle', 'Size', 'Service', 'Add-ons', 'Amount', 'Tip', 'Total', 'Paid by', 'To savings', 'Notes'];
+  const head = ['Date', 'Client', 'Vehicle', 'Size', 'Service', 'Add-ons', 'Amount', 'Tip', 'Total', 'Paid by', 'To savings', 'Minutes', 'Notes'];
   const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const rows = sortedJobs().reverse().map(j => [j.date, j.client, j.vehicle, sizeName(j.size), jobService(j), (j.addons || []).map(a => a.name).join('; '), j.amount, j.tip, total(j), j.method, j.saved, j.notes]);
+  const rows = sortedJobs().reverse().map(j => [j.date, j.client, j.vehicle, sizeName(j.size), jobService(j), (j.addons || []).map(a => a.name).join('; '), j.amount, j.tip, total(j), j.method, j.saved, jobMins(j) || '', j.notes]);
   giveFile('home-base-jobs-' + stamp() + '.csv', [head, ...rows].map(r => r.map(q).join(',')).join('\n'), 'text/csv');
 }
 function exportClientsCsv() {
@@ -1717,6 +1724,138 @@ async function checkLive(manual) {
   freshStart();
 }
 
+/* ---------- 1.10 finish a job ----------
+   A job timer you start when you pull up, and one screen after you save the job:
+   what it paid per hour, when they should come back, and a review text to send. */
+const tmr = () => S.timer && S.timer.startedAt ? S.timer : null;
+function timerMs(t = tmr()) {
+  if (!t) return 0;
+  const end = t.pausedAt ? Date.parse(t.pausedAt) : Date.now();
+  return Math.max(0, end - Date.parse(t.startedAt) - (t.pausedMs || 0));
+}
+const clock = ms => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h + ':' + String(m).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+const jobMins = j => { const m = Number(j && j.minutes); return Number.isFinite(m) && m > 0 ? Math.round(m) : 0; };
+const hrsText = m => { const h = Math.floor(m / 60), r = m % 60; return h ? h + 'h' + (r ? ' ' + r + 'm' : '') : r + 'm'; };
+const perHour = (amt, m) => m ? Math.round(amt / (m / 60)) : 0;
+function todaysNext() { const t = today(); return activeBookings().filter(b => b.date === t).sort(byWhen)[0] || null; }
+function startTimer(b) {
+  if (tmr()) { toast('A job timer is already running.'); return; }
+  S.timer = { startedAt: now(), pausedMs: 0, pausedAt: null, bookingId: b ? b.id : '', client: b ? b.client || '' : '' };
+  persist(); if (openEl) closeSheet(); if (view !== 'home') location.hash = '#home'; else render();
+  toast('Timer started' + (b && b.client ? ' for ' + firstName(b.client) : '') + '. Tap Finish when the car is done.');
+}
+function pauseTimer() {
+  const t = tmr(); if (!t) return;
+  if (t.pausedAt) { t.pausedMs = (t.pausedMs || 0) + Math.max(0, Date.now() - Date.parse(t.pausedAt)); t.pausedAt = null; }
+  else t.pausedAt = now();
+  persist(); renderTimer();
+}
+async function stopTimer() {
+  if (!tmr() || !await confirmBox('Stop the timer without logging a job?', 'Stop')) return;
+  S.timer = null; persist(); renderTimer(); renderShortcuts();
+}
+function setJobTime(m) { const f = F(); f.hrs.value = m ? Math.floor(m / 60) : ''; f.mins.value = m ? m % 60 : ''; }
+function finishTimer() {
+  const t = tmr(); if (!t) return;
+  const m = Math.max(1, Math.round(timerMs(t) / 60000));
+  const b = t.bookingId && bookingById(t.bookingId);
+  if (b && b.status === 'booked') { openBooking(b); bookingDone(); }
+  else { if (openEl) closeSheet(); openJob(); if (t.client) { F().client.value = t.client; refreshCars(); } }
+  setJobTime(m); form.fromTimer = true;
+}
+function renderTimer() {
+  const bar = $('#timerBar'); if (!bar) return;
+  const t = tmr();
+  clearInterval(renderTimer._i);
+  if (!t) {
+    const b = todaysNext();
+    bar.className = 'timerbar idle';
+    bar.innerHTML = `<button type="button" class="timerstart" data-act="startTimer"${b ? ` data-bid="${esc(b.id)}"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9.5 2.5h5"/></svg>${b ? 'Start ' + esc(firstName(b.client)) + '\'s job' : 'Start a job timer'}</button>`;
+    return;
+  }
+  const who = t.client ? firstName(t.client) : '';
+  bar.className = 'timerbar on' + (t.pausedAt ? ' paused' : '');
+  bar.innerHTML = `<div class="tleft"><small>${t.pausedAt ? 'Paused' : 'On the job'}${who ? ' · ' + esc(who) : ''}</small><b id="tClock">${clock(timerMs(t))}</b></div>
+    <button type="button" class="tbtn" data-act="pauseTimer">${t.pausedAt ? 'Resume' : 'Pause'}</button><button type="button" class="tbtn fin" data-act="finishTimer">Finish</button>
+    <button type="button" class="tstop" data-act="stopTimer" aria-label="Stop the timer without logging">✕</button>`;
+  if (!t.pausedAt) renderTimer._i = setInterval(() => { const el = $('#tClock'); if (!el || !tmr()) { clearInterval(renderTimer._i); return; } el.textContent = clock(timerMs()); }, 1000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S && view === 'home') renderTimer(); });
+
+/* the screen after a new job is saved */
+let wrapJob = null;
+function reviewText(c) {
+  const link = safeUrl(S.settings.biz.review);
+  return (S.settings.biz.reviewText || BIZ_DEFAULT.reviewText).replace(/\{first\}/g, firstName(c ? c.name : '')).replace(/\{business\}/g, S.settings.biz.name || 'us').replace(/\{review\}/g, link ? ': ' + link : '');
+}
+function serviceRate(serviceId, skipId) {
+  const js = S.jobs.filter(j => j.serviceId === serviceId && jobMins(j) && j.id !== skipId);
+  if (js.length < 2) return null;
+  return { n: js.length, rate: perHour(sum(js, total), sum(js, jobMins)), mins: Math.round(sum(js, jobMins) / js.length) };
+}
+function openWrap(j) { wrapJob = j; renderWrap(); openSheet('#wrapSheet'); }
+function renderWrap() {
+  const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); if (!j) return;
+  const c = clientById(j.clientId), m = jobMins(j), first = c ? firstName(c.name) : 'them';
+  const sr = m && serviceRate(j.serviceId, j.id), rate = perHour(total(j), m);
+  $('#wrapTop').innerHTML = `<div class="wrapsum"><small>${esc(j.client || 'Job')}${j.vehicle ? ' · ' + esc(j.vehicle) : ''}</small><strong>${money(total(j))}</strong><span>${j.tip ? 'Includes a ' + money(j.tip) + ' tip' : 'Paid'}${j.method ? ' · ' + esc(j.method) : ''}</span></div>
+    <div class="kv wrapkv"><div><small>Time</small><b>${m ? hrsText(m) : 'Not timed'}</b></div><div><small>Per hour</small><b>${m ? money(rate) : '–'}</b></div></div>` +
+    (m ? `<p class="muted small" style="margin:8px 2px 0">${sr ? `Your last ${sr.n} ${esc(jobService(j))} jobs averaged ${money(sr.rate)} an hour over ${hrsText(sr.mins)}. ` : ''}Gas and supplies come out of this. Money shows what you kept per hour after expenses.</p>`
+      : `<p class="muted small" style="margin:8px 2px 0">Start the job timer on Home next time, or add the time to this job, to see what it paid per hour.</p>`);
+  let next = '';
+  if (c) {
+    const st = clientStats(c), booked = st.booked;
+    next = `<h3 class="sp">When should ${esc(first)} come back?</h3><div class="chips">` +
+      Object.entries(PLANS).map(([k, n]) => `<button type="button" class="chip${c.plan === k ? ' on' : ''}" data-act="wrapPlan" data-plan="${k}">${esc(n)}</button>`).join('') +
+      `<button type="button" class="chip${!c.plan ? ' on' : ''}" data-act="wrapPlan" data-plan="">No plan</button></div>` +
+      (booked ? `<p class="muted small" style="margin:8px 2px 0">Already booked for ${esc(dayLabel(booked.date))}.</p>`
+        : c.plan && st.next ? `<p class="muted small" style="margin:8px 2px 0">Due around ${esc(shortDate(st.next))}. Home reminds you ${S.settings.remindDays ?? 3} days before.</p><div class="btnrow"><button type="button" class="ghost" data-act="wrapBook">Book ${esc(shortDate(st.next))} now</button></div>`
+          : `<p class="muted small" style="margin:8px 2px 0">Pick how often, and Home reminds you when ${esc(first)} is due.</p>`);
+  }
+  $('#wrapNext').innerHTML = next;
+  const txt = reviewText(c), hasLink = !!safeUrl(S.settings.biz.review);
+  $('#wrapAsk').innerHTML = `<h3 class="sp">Ask for a review</h3><p class="wraptext">${esc(txt)}</p>` +
+    `<div class="btnrow">${c && c.phone ? `<a class="btnlink" href="${esc(smsTo(c.phone, txt))}">Text ${esc(first)}</a>` : ''}<button type="button" class="ghost" data-act="wrapCopy">Copy the text</button></div>` +
+    (c && !c.phone ? `<p class="muted small" style="margin:6px 2px 0">No phone saved for ${esc(first)}, so copy it into your own message.</p>` : '') +
+    (hasLink ? '' : `<p class="muted small" style="margin:6px 2px 0">Add your review link under More and it goes in this text.</p>`) +
+    `<p class="muted small" style="margin:6px 2px 0">Nothing sends by itself. Text opens Messages for you to send.</p>`;
+  const inv = S.docs.find(d => d.jobId === j.id && d.kind === 'invoice');
+  $('#wrapMore').innerHTML = `<button type="button" class="ghost" data-act="wrapInvoice">${inv ? 'Open its invoice' : 'Make a receipt'}</button><button type="button" class="ghost" data-act="wrapEdit">Edit the job</button>`;
+}
+function wrapPlan(p) {
+  const j = wrapJob, c = j && clientById(j.clientId); if (!c) return;
+  c.plan = PLANS[p] ? p : ''; c.updatedAt = now(); if (c.skipUntil) delete c.skipUntil;
+  persist(); renderWrap();
+}
+function wrapBook() {
+  const j = wrapJob, c = j && clientById(j.clientId); if (!c) return;
+  const st = clientStats(c); closeSheet(); openBooking(null, { client: c });
+  if (st.next) BF().date.value = st.next < today() ? today() : st.next;
+  const f = BF(); if (j.vehicle && f.vehicle && !f.vehicle.value) f.vehicle.value = j.vehicle;
+  if (j.serviceId && S.settings.services.some(s => s.id === j.serviceId)) { f.service.value = j.serviceId; bform.size = j.size || bform.size; refreshBookSheet(); }
+}
+async function wrapCopy() {
+  const c = wrapJob && clientById(wrapJob.clientId), txt = reviewText(c);
+  try { await navigator.clipboard.writeText(txt); toast('Copied. Paste it into your message.'); }
+  catch (e) { toast('Your phone didn\'t allow copying here. Press and hold the text to copy it.'); }
+}
+
+/* Money: what each service pays per hour */
+function renderHourBlock() {
+  const el = $('#hourBlock'); if (!el) return;
+  const timed = S.jobs.filter(jobMins);
+  if (!timed.length) { el.innerHTML = `<h3>What each service pays per hour</h3><p class="muted" style="margin:0">Start the job timer on Home when you pull up, and this shows what each service really pays per hour.</p>`; return; }
+  const by = {}; timed.forEach(j => { const k = j.serviceId || jobService(j); (by[k] ||= { name: jobService(j), js: [] }).js.push(j); });
+  const rows = Object.values(by).map(g => ({ name: g.name, n: g.js.length, rate: perHour(sum(g.js, total), sum(g.js, jobMins)), mins: Math.round(sum(g.js, jobMins) / g.js.length) })).sort((a, b) => b.rate - a.rate);
+  const [a, b] = monthRange(), mj = jobsBetween(a, b), mt = mj.filter(jobMins);
+  let month = '';
+  if (mj.length && mt.length === mj.length) {
+    const hrs = sum(mt, jobMins), kept = keptBetween(a, b);
+    month = `<p class="muted small" style="margin:10px 0 0">This month you worked ${hrsText(hrs)} on jobs and kept ${moneyS(kept)} after expenses, about <b>${moneyS(perHour(kept, hrs))} an hour</b>.</p>`;
+  } else if (mt.length) month = `<p class="muted small" style="margin:10px 0 0">${mt.length} of this month's ${mj.length} jobs have a time. Add the rest to see what you kept per hour after expenses.</p>`;
+  el.innerHTML = `<h3>What each service pays per hour</h3><div class="ratelist">${rows.map(r => `<div class="raterow"><b>${esc(r.name)}</b><span class="muted small">${r.n} ${r.n === 1 ? 'job' : 'jobs'} · about ${hrsText(r.mins)}</span><strong>${money(r.rate)}<small>/hr</small></strong></div>`).join('')}</div><p class="muted small" style="margin:8px 0 0">Before gas and supplies. Tips count.</p>${month}`;
+}
+
 /* ---------- 1.9 home shortcuts ----------
    Tiles under the green card on Home that jump to a tab or open a form. You pick which ones show, and their order. */
 const SC_MAX = 6, SC_DEFAULT = ['savings', 'shopping', 'upcoming', 'quote'];
@@ -1742,6 +1881,7 @@ const plural = (n, a, b) => n + ' ' + (n === 1 ? a : b);
 const nextBooking = () => activeBookings().filter(b => b.date >= today()).sort(byWhen)[0] || null;
 const SC = {
   savings: { n: 'Savings', i: 'coins', sub: () => { const g = S.settings.goal || 0, got = savedInMonth(ymd(new Date()).slice(0, 7)); return g ? money(got) + ' of ' + money(g) : money(got) + ' this month'; }, go: () => goView('money', '#savingsBlock') },
+  timer: { n: 'Job timer', i: 'clock', sub: () => { const t = tmr(); return t ? (t.pausedAt ? 'Paused' : 'Running') + (t.client ? ' · ' + firstName(t.client) : '') : 'Start one when you pull up'; }, go: () => { if (tmr()) goView('home'); else startTimer(todaysNext()); } },
   setAside: { n: 'Set money aside', i: 'plus', sub: () => 'Add to savings', go: () => openSaving() },
   shopping: { n: 'Shopping list', i: 'cart', sub: () => { const n = toGet().length; return n ? n + ' to get' : 'Nothing to get'; }, go: () => openStock('get') },
   stock: { n: 'Stock', i: 'box', sub: () => { if (!S.supplies.length) return 'Set it up'; const low = S.supplies.filter(isLow).length; return low ? low + ' running low' : plural(S.supplies.filter(s => s.own).length, 'thing', 'things') + ' on hand'; }, go: () => openStock('have') },
@@ -1933,6 +2073,15 @@ document.addEventListener('click', async e => {
   else if (act === 'closeSheet') closeSheet();
   else if (act === 'checkUpdate') checkLive(true);
   else if (act === 'editShortcuts') openShortcuts();
+  else if (act === 'startTimer') { const b = t.dataset.bid && bookingById(t.dataset.bid); startTimer(b || null); }
+  else if (act === 'pauseTimer') pauseTimer();
+  else if (act === 'finishTimer') finishTimer();
+  else if (act === 'stopTimer') stopTimer();
+  else if (act === 'wrapPlan') wrapPlan(t.dataset.plan);
+  else if (act === 'wrapBook') wrapBook();
+  else if (act === 'wrapCopy') wrapCopy();
+  else if (act === 'wrapInvoice') { const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); if (j) { closeSheet(); editingJob = j; invoiceFromJob(); } }
+  else if (act === 'wrapEdit') { const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); if (j) { closeSheet(); openJob(j); } }
   else if (act === 'scAdd') scChange(l => { if (l.length < SC_MAX) l.push(t.dataset.key); });
   else if (act === 'scDel') scChange(l => { const i = l.indexOf(t.dataset.key); if (i >= 0) l.splice(i, 1); });
   else if (act === 'scUp') scChange(l => { const i = l.indexOf(t.dataset.key); if (i > 0) [l[i - 1], l[i]] = [l[i], l[i - 1]]; });
