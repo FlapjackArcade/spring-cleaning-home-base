@@ -121,6 +121,7 @@
         <li><b>Home shortcuts you pick</b><span class="tag ok">Ready</span></li>
         <li><b>Job timer and finish-a-job screen</b><span class="tag ok">Ready</span></li>
         <li><b>Miles and taxes</b><span class="tag ok">Ready</span></li>
+        <li><b>Before and after photos</b><span class="tag ok">Ready</span></li>
       </ul>
       <p class="muted">New tools show up as tabs in this same app, so there is only ever one app to open.</p>
     </div>
@@ -176,6 +177,7 @@
       <p class="muted" id="backupInfo"></p>
       <div class="btnrow">
         <button data-act="exportJson">Save a backup file</button>
+        <button class="ghost" data-act="exportJsonLite" id="liteBackup" hidden>Backup without photos</button>
         <button class="ghost" data-act="exportCsv">Jobs spreadsheet</button>
         <button class="ghost" data-act="exportClientsCsv">Clients spreadsheet</button>
         <button class="ghost" data-act="exportExpCsv">Expenses spreadsheet</button>
@@ -232,6 +234,7 @@
       <div class="grid2"><label class="field tight"><input name="hrs" type="number" inputmode="numeric" min="0" max="24" step="1" placeholder="0" aria-label="Hours"><small>hours</small></label>
         <label class="field tight"><input name="mins" type="number" inputmode="numeric" min="0" max="59" step="1" placeholder="0" aria-label="Minutes"><small>minutes</small></label></div></div>
     <label class="field"><span>Miles driven for this job</span><input name="miles" type="number" inputmode="decimal" min="0" step="0.1" placeholder="Round trip"></label>
+    <div class="field"><span>Before and after photos</span><div id="jobPhotos"></div></div>
     <label class="field"><span>Put toward savings ($)</span>
       <div class="inline"><input name="saved" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"><button type="button" class="ghost sm" data-act="save20">20%</button><button type="button" class="ghost sm" data-act="save30">30%</button></div></label>
     <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Pet hair in back, wants monthly, gate code is on their text"></textarea></label>
@@ -252,6 +255,7 @@
     <div id="wrapTop"></div>
     <div id="wrapNext"></div>
     <div id="wrapAsk"></div>
+    <div id="wrapPhotos"></div>
     <div class="btnrow" id="wrapMore"></div>
   </div>
 </div>
@@ -286,6 +290,14 @@
     <label class="field"><span>Note</span><input name="note" autocomplete="off" placeholder="e.g. From kitchen paycheck"></label>
     <button type="button" class="danger" id="delSave" data-act="deleteSaving" hidden>Delete this entry</button>
   </form>
+</div>
+
+<input type="file" id="photoPick" accept="image/*" multiple hidden>
+<div class="photoview" id="photoView" hidden role="dialog" aria-label="Photo">
+  <div class="pvtop"><span id="pvCount"></span><button type="button" class="pvx" data-act="pvClose">Close</button></div>
+  <img id="pvImg" alt="">
+  <p id="pvCap"></p>
+  <div class="pvbar"><button type="button" id="pvPrev" data-act="pvPrev" aria-label="Previous photo">‹</button><button type="button" data-act="pvShare">Save or share</button><button type="button" id="pvDel" data-act="pvDel">Remove</button><button type="button" id="pvNext" data-act="pvNext" aria-label="Next photo">›</button></div>
 </div>
 
 <div class="sheet" id="driveSheet" hidden>
@@ -361,6 +373,7 @@
     <div class="field"><span>Cars</span><div id="carRows"></div><button type="button" class="ghost sm" data-act="addCar">Add a car</button></div>
     <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Gate code, where to park, what they care about"></textarea></label>
     <button type="submit" class="savebig">Save client</button>
+    <div id="clientPhotos"></div>
     <div id="clientJobs"></div>
     <button type="button" class="danger" id="delClient" data-act="deleteClient" hidden>Delete this client</button>
   </form>
