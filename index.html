@@ -219,7 +219,9 @@ if(L.simple)d.setAttribute('data-simple','')}catch(e){}</script>
         <button class="ghost" data-act="exportClientsCsv">Clients spreadsheet</button>
         <button class="ghost" data-act="exportExpCsv">Expenses spreadsheet</button>
         <button class="ghost" data-act="exportMilesCsv">Mileage log</button>
+        <button class="ghost" data-act="exportSchedule">Schedule only, for Morning Prep</button>
       </div>
+      <p class="muted small">Schedule only gives Morning Prep your upcoming booking dates, times and services, and how long each service usually takes. Names, phone numbers, addresses, cars, prices and notes stay here.</p>
       <label class="filebtn">Restore from a backup file<input type="file" id="importFile" accept=".json,application/json"></label>
       <p class="muted small">Restoring adds jobs and clients from the file to what is already here. Nothing gets doubled up.</p>
     </div>
@@ -630,6 +632,7 @@ if(L.simple)d.setAttribute('data-simple','')}catch(e){}</script>
 <div class="toast" id="toast" hidden><span id="toastText"></span><button id="toastBtn" hidden></button></div>
 
 <script src="car.js"></script>
+<script src="schedule.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

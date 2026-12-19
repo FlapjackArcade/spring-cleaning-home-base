@@ -1361,6 +1361,19 @@ async function exportJson(withPhotos = true) {
   const ok = await giveFile('home-base-backup-' + stamp() + '.json', JSON.stringify({ app: 'spring-cleaning-home-base', exportedAt: now(), ...S, photos }, null, 1), 'application/json');
   if (ok) { if (withPhotos) S.settings.lastBackup = now(); persist(); render(); toast(withPhotos ? 'Backup file ready' + (photos.length ? ', with ' + plural(photos.length, 'photo', 'photos') : '') + '. Keep it in Files or iCloud Drive.' : 'Backup file ready, without photos. Keep a full backup too.'); }
 }
+/* Schedule only (draft). A small Flapjack Handoff file for Morning Prep with no client details. See schedule.js.
+   It does not count as a backup, so it leaves the backup reminder alone. */
+async function exportSchedule() {
+  if (!window.HBSchedule) { toast('Schedule only needs the latest app files. Close Home Base and open it again.'); return; }
+  let out;
+  try { out = HBSchedule.build(S, { today: today(), version: VERSION }); }
+  catch (e) { toast(e && e.code === 'schedule-refused' ? e.message : 'Home Base couldn\'t make the schedule file. Your data wasn\'t changed.'); return; }
+  const c = out.counts;
+  const what = c.bookings ? plural(c.bookings, 'upcoming booking', 'upcoming bookings') + (c.noTime ? ' (' + c.noTime + ' with no start time yet)' : '') : 'No upcoming bookings';
+  if (!await confirmBox(what + ' and ' + plural(c.services, 'service average', 'service averages') + '. Only dates, times and service names go in the file. Names, phone numbers, addresses, cars, prices and notes stay in Home Base.' + (c.skipped ? ' ' + plural(c.skipped, 'booking was', 'bookings were') + ' left out because the date needs checking.' : ''), 'Save schedule file')) return;
+  const ok = await giveFile('homebase-schedule-' + stamp() + '.json', out.text, 'application/json');
+  if (ok) toast('Schedule file ready. It isn\'t a backup, so keep saving those too.');
+}
 function exportCsv() {
   const head = ['Date', 'Client', 'Vehicle', 'Size', 'Service', 'Add-ons', 'Amount', 'Tip', 'Total', 'Paid by', 'To savings', 'Minutes', 'Miles', 'Notes'];
   const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
@@ -2843,6 +2856,7 @@ document.addEventListener('click', async e => {
   else if (act === 'exportJson') exportJson();
   else if (act === 'exportJsonLite') exportJson(false);
   else if (act === 'exportCsv') exportCsv();
+  else if (act === 'exportSchedule') exportSchedule();
   else if (act === 'addService') { S.settings.services.push({ id: uid(), name: 'New service', prices: { sedan: null, two: null, three: null } }); persist(); renderMore(); }
   else if (act === 'addAddon') { S.settings.addons.push({ id: uid(), name: 'New add-on', price: 0 }); persist(); renderMore(); }
   else if (act === 'delService') { const id = t.closest('[data-svc]').dataset.svc; if (S.settings.services.length > 1) { S.settings.services = S.settings.services.filter(s => s.id !== id); persist(); renderMore(); } }
