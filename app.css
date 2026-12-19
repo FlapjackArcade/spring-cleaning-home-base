@@ -817,3 +817,10 @@ a.btnlink{flex:1 1 140px;display:flex;align-items:center;justify-content:center;
 .ts-stamp{margin:12px auto 0;width:max-content;border:2.5px solid #2f7a4a;color:#2f7a4a;padding:2px 12px;border-radius:6px;letter-spacing:3px;text-transform:uppercase;font-weight:800;transform:rotate(-8deg);animation:stampin .35s .15s cubic-bezier(.3,1.6,.5,1) backwards}
 @keyframes stampin{0%{transform:rotate(-8deg) scale(2.2);opacity:0}100%{transform:rotate(-8deg) scale(1);opacity:1}}
 @keyframes tearoff{0%{transform:translateY(40px) scale(.92);opacity:0}14%{transform:translateY(0) scale(1);opacity:1}46%{transform:rotate(0)}54%{transform:rotate(-4deg) translateY(4px)}100%{transform:translate(140px,-300px) rotate(26deg);opacity:0}}
+
+/* 1.17 towels, pickup check, worth owning? */
+.swatch{display:inline-block;width:12px;height:12px;border-radius:99px;margin-right:6px;vertical-align:-1px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
+.chip .swatch{margin-right:6px}
+.towelrow .supname b{display:flex;align-items:center;gap:4px}
+.draftmsg{background:var(--field);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:6px 0 8px;font-size:15px}
+#pickupSteps .suprow .field input:disabled{opacity:.5}

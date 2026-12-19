@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.16.0';
+const VERSION = '1.17.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -450,19 +450,21 @@ function saveJob(e) {
   let planNote = '';
   if (c && !c.plan && svc) { const p = planFromService(svc.name); if (p) { c.plan = p; c.updatedAt = now(); planNote = '. ' + firstName(c.name) + ' is now on ' + PLANS[p].toLowerCase(); } }
   if (old) S.jobs[S.jobs.findIndex(x => x.id === old.id)] = j; else S.jobs.push(j);
+  const towelNote = old ? '' : towelsUse(j);
   const pb = !old && pendingBooking && bookingById(pendingBooking.id);
   if (pb) { Object.assign(pb, { status: 'done', jobId: j.id, updatedAt: now() }); S.checks.forEach(ch => { if (ch.bookingId === pb.id && !ch.jobId) { ch.jobId = j.id; ch.updatedAt = now(); } }); pendingBooking = null; }
   if (!old && form.fromTimer) S.timer = null;
   persist(); closeSheet(); render();
   if (!old) openWrap(j);
-  toast((old ? 'Job updated' : (pb ? 'Booking done. Job saved: ' : 'Job saved: ') + money(total(j))) + planNote);
+  toast((old ? 'Job updated' : (pb ? 'Booking done. Job saved: ' : 'Job saved: ') + money(total(j))) + planNote + towelNote);
   if (!old) cheer(false);
   askPersist();
 }
 function deleteJob() {
   const j = editingJob; if (!j) return;
-  S.jobs = S.jobs.filter(x => x.id !== j.id); persist(); closeSheet(); render();
-  toast('Job deleted', 'Undo', () => { S.jobs.push(j); persist(); render(); });
+  const tw = S.towels ? JSON.stringify(S.towels) : null;
+  S.jobs = S.jobs.filter(x => x.id !== j.id); towelsGiveBack(j); persist(); closeSheet(); render();
+  toast('Job deleted', 'Undo', () => { S.jobs.push(j); if (tw) S.towels = JSON.parse(tw); persist(); render(); });
 }
 
 /* ---------- savings sheet ---------- */
@@ -1343,6 +1345,237 @@ function toast(text, btn, fn) {
   toastTimer = setTimeout(() => $('#toast').hidden = true, btn === 'Reload' ? 600000 : 5000);
 }
 
+/* ---------- 1.17 towels, pickup check and worth owning? ----------
+   The math lives in tools.js. Towels sit on the Stock tab, Pickup check on the running job timer,
+   and Worth owning? on each tool in the Build list that you don't have yet. */
+const T = window.HBTools;
+const SWATCH = [['blue', 'Blue', '#2f6fd6'], ['green', 'Green', '#2e9a5a'], ['yellow', 'Yellow', '#e3b51c'], ['red', 'Red', '#d24a3d'], ['orange', 'Orange', '#e57a2b'], ['purple', 'Purple', '#7b55c7'],
+  ['pink', 'Pink', '#d9579a'], ['gray', 'Gray', '#8a8f98'], ['white', 'White', '#f2f2f2'], ['black', 'Black', '#2a2a2a']];
+const swatchOf = k => SWATCH.find(s => s[0] === k) || SWATCH[7];
+const TOWEL_START = [['Glass', 'blue', 2], ['Interior', 'green', 4], ['Paint', 'yellow', 3], ['Wheels and tires', 'red', 2]];
+const towels = () => S.towels && Array.isArray(S.towels.piles) && S.towels.piles.length ? S.towels : null;
+const pileById = id => (towels() || { piles: [] }).piles.find(p => p.id === id);
+const plural0 = (n, a, b) => n + ' ' + (n === 1 ? a : b);
+function cleanTowels(x) {
+  if (!x || typeof x !== 'object' || !Array.isArray(x.piles)) return null;
+  const w = n => T.whole(n);
+  const piles = x.piles.filter(p => p && typeof p.id === 'string' && typeof p.name === 'string' && p.name.trim()).slice(0, 20).map(p => ({
+    id: p.id, name: p.name.slice(0, 40), swatch: SWATCH.some(s => s[0] === p.swatch) ? p.swatch : 'gray', clean: w(p.clean), used: w(p.used), fallback: T.whole(p.fallback, 99),
+    per: Object.fromEntries(Object.entries(p.per && typeof p.per === 'object' && !Array.isArray(p.per) ? p.per : {}).filter(([k, v]) => typeof k === 'string' && Number.isFinite(Number(v)) && v !== '' && v !== null).map(([k, v]) => [k, T.whole(v, 99)])),
+    updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now() }));
+  if (!piles.length) return null;
+  const counted = Object.fromEntries(Object.entries(x.counted && typeof x.counted === 'object' && !Array.isArray(x.counted) ? x.counted : {})
+    .filter(([k, v]) => typeof k === 'string' && v && typeof v === 'object' && !Array.isArray(v))
+    .map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([, n]) => Number.isFinite(Number(n)) && n > 0).map(([id, n]) => [id, T.whole(n)]))]));
+  return { piles, perLoad: T.whole(x.perLoad, 200) || 8, counted, updatedAt: typeof x.updatedAt === 'string' ? x.updatedAt : now() };
+}
+/* the booked jobs in the next 7 days, the same window as the stock warning */
+function weekJobs() {
+  const t = today(), d = new Date(); d.setDate(d.getDate() + 6); const end = ymd(d);
+  return activeBookings().filter(b => b.date >= t && b.date <= end).sort(byWhen);
+}
+function towelSetup(one) {
+  const at = now();
+  S.towels = { piles: (one ? [['Towels', 'gray', 8]] : TOWEL_START).map(([name, swatch, n]) => ({ id: uid() + Math.random().toString(36).slice(2, 5), name, swatch, clean: 0, used: 0, fallback: n, per: {}, updatedAt: at })), perLoad: 8, counted: {}, updatedAt: at };
+  persist(); renderStock();
+  toast('Towels set up. Tap a color to type how many you have.', 'Undo', () => { delete S.towels; persist(); renderStock(); });
+}
+function towelHeadline(plan, jobs) {
+  if (!jobs.length) return { warn: false, line: 'No bookings in the next 7 days.' };
+  const ps = towels().piles, short = plan.filter(x => x.gap), wash = plan.filter(x => x.loads);
+  const nm = x => (pileById(x.id) || {}).name || 'towels';
+  if (short.length) return { warn: true, line: `${plural0(jobs.length, 'job', 'jobs')} in the next 7 days. Even after washing, you're short ${short.map(x => x.gap + ' ' + nm(x)).join(', ')}.` };
+  if (wash.length) return { warn: true, line: `${plural0(jobs.length, 'job', 'jobs')} in the next 7 days. Wash ${wash.map(x => plural0(x.loads, 'load', 'loads') + ' of ' + nm(x)).join(', ')} to cover them.` };
+  return { warn: false, line: `${plural0(jobs.length, 'job', 'jobs')} in the next 7 days, and your clean towels cover them.` + (ps.length > 1 ? '' : '') };
+}
+function renderTowels() {
+  const tw = towels();
+  if (!tw) return `<div class="empty">Keep count of clean and used towels, one pile per color, and see before a detail if you'll run short.<br><br><button type="button" data-act="towelSetup">Set up 4 colors: glass, interior, paint, wheels</button><br><br><button type="button" class="ghost" data-act="towelSetupOne">Or start with one pile</button><p class="muted small" style="margin:10px 0 0">You can rename them, change their colors and add more.</p></div>`;
+  const jobs = weekJobs(), plan = T.towelPlan(tw.piles, jobs, tw.perLoad), hl = towelHeadline(plan, jobs);
+  const rows = tw.piles.map((p, i) => {
+    const x = plan[i], sw = swatchOf(p.swatch);
+    const st = !jobs.length ? `${p.clean} clean, ${p.used} used` : x.gap ? `Short ${x.gap} even after washing` : x.loads ? `Wash ${plural0(x.loads, 'load', 'loads')} to cover the week` : `${x.spare} to spare after the week's ${x.need}`;
+    const b = x.firstShort >= 0 ? jobs[x.firstShort] : null;
+    return `<div class="suprow towelrow${x.gap ? ' low' : ''}"><button type="button" class="supname" data-act="towelEdit" data-tid="${esc(p.id)}"><b><i class="swatch" style="background:${sw[2]}"></i>${esc(p.name)} <span class="muted small">${esc(sw[1])}</span></b>` +
+      `<span class="muted small">${p.clean} clean · ${p.used} used${jobs.length ? ' · week needs ' + x.need : ''}</span><span class="small${x.gap || x.loads ? ' flag' : ''}">${esc(st)}${b && (x.gap || x.loads) ? ' · runs out by ' + esc(dayLabel(b.date)) + (b.time ? ' ' + esc(time12(b.time)) : '') : ''}</span>` +
+      `<span class="supbar"><i style="width:${(p.clean + p.used ? p.clean / (p.clean + p.used) * 100 : 0).toFixed(0)}%;background:${sw[2]}"></i></span></button>` +
+      (x.nextWash ? `<button type="button" class="ghost sm" data-act="towelWash" data-tid="${esc(p.id)}">Washed ${x.nextWash}</button>` : '') + `</div>`;
+  }).join('');
+  return `<div class="card"><h3 style="margin:0">Next 7 days</h3><p class="${hl.warn ? 'warnline' : 'muted'}" style="margin:6px 0 0">${esc(hl.line)}</p></div>` + rows +
+    `<div class="field" style="margin-top:12px"><span>Towels in one wash load</span><input id="towelLoad" type="number" inputmode="numeric" min="1" max="200" step="1" value="${tw.perLoad}"></div>` +
+    `<p class="muted small">Logging a job moves its towels from clean to used. Deleting the job puts them back.</p>` +
+    `<div class="docacts"><button type="button" class="ghost" data-act="towelAdd">Add a color</button></div>`;
+}
+let editingPile = null, pileSwatch = 'gray';
+function openTowelEdit(p) {
+  editingPile = p || null; pileSwatch = p ? p.swatch : 'gray';
+  const f = $('#towelForm').elements; $('#towelForm').reset();
+  f.name.value = p ? p.name : ''; f.clean.value = p ? p.clean : ''; f.used.value = p ? p.used : ''; f.fallback.value = p ? p.fallback : 3;
+  $('#towelTitle').textContent = p ? 'Edit ' + p.name : 'Add a color';
+  $('#delTowel').hidden = !p;
+  $('#towelPer').innerHTML = S.settings.services.filter(s => s.name).map(s => `<label class="field"><span>${esc(s.name)}</span><input type="number" inputmode="numeric" min="0" max="99" step="1" data-tper="${esc(s.id)}" placeholder="Same as above" value="${p && p.per[s.id] != null ? p.per[s.id] : ''}"></label>`).join('');
+  towelSwatches(); openSheet('#towelSheet');
+}
+function towelSwatches() {
+  $('#towelSwatch').innerHTML = SWATCH.map(([k, n, c]) => `<button type="button" class="chip${pileSwatch === k ? ' on' : ''}" data-act="towelSw" data-tsw="${k}"><i class="swatch" style="background:${c}"></i>${esc(n)}</button>`).join('');
+}
+function saveTowel(e) {
+  e.preventDefault();
+  const f = $('#towelForm').elements, name = f.name.value.trim();
+  if (!name) { f.name.focus(); return; }
+  if (!towels()) S.towels = { piles: [], perLoad: 8, counted: {}, updatedAt: now() };
+  const per = {};
+  document.querySelectorAll('#towelPer [data-tper]').forEach(i => { if (i.value !== '') per[i.dataset.tper] = T.whole(i.value, 99); });
+  const p = editingPile ? pileById(editingPile.id) : { id: uid() + Math.random().toString(36).slice(2, 5) };
+  Object.assign(p, { name: name.slice(0, 40), swatch: pileSwatch, clean: T.whole(f.clean.value), used: T.whole(f.used.value), fallback: T.whole(f.fallback.value, 99), per, updatedAt: now() });
+  if (!editingPile) S.towels.piles.push(p);
+  S.towels.updatedAt = now(); persist(); closeSheet(); renderStock();
+  toast(editingPile ? name + ' saved.' : name + ' added.');
+}
+function deleteTowel() {
+  const p = editingPile && pileById(editingPile.id); if (!p) return;
+  const before = JSON.stringify(S.towels);
+  S.towels.piles = S.towels.piles.filter(x => x.id !== p.id); S.towels.updatedAt = now();
+  persist(); closeSheet(); renderStock();
+  toast(p.name + ' deleted', 'Undo', () => { S.towels = JSON.parse(before); persist(); renderStock(); });
+}
+function towelWash(id) {
+  const p = pileById(id); if (!p) return;
+  const n = Math.min(S.towels.perLoad, p.used); if (!n) return;
+  p.used -= n; p.clean += n; p.updatedAt = S.towels.updatedAt = now(); persist(); renderStock();
+  toast(plural0(n, p.name + ' towel', p.name + ' towels') + ' back to clean.', 'Undo', () => { const q = pileById(id); if (q) { q.clean -= Math.min(n, q.clean); q.used += n; persist(); renderStock(); } });
+}
+/* a new job takes its towels once; deleting it gives back exactly what it took */
+function towelsUse(j) {
+  const tw = towels(); if (!tw || tw.counted[j.id]) return '';
+  const { took, short } = T.takeForJob(tw.piles, j.serviceId);
+  Object.entries(took).forEach(([id, n]) => { const p = pileById(id); p.clean -= n; p.used += n; p.updatedAt = now(); });
+  tw.counted[j.id] = took; tw.updatedAt = now();
+  const s = Object.entries(short).map(([id, n]) => n + ' ' + pileById(id).name);
+  return s.length ? '. Not enough clean towels: ' + s.join(', ') + ' short' : '';
+}
+function towelsGiveBack(j) {
+  const tw = towels(); if (!tw || !tw.counted[j.id]) return;
+  Object.entries(tw.counted[j.id]).forEach(([id, n]) => { const p = pileById(id); if (!p) return; const m = Math.min(n, p.used); p.used -= m; p.clean += m; p.updatedAt = now(); });
+  delete tw.counted[j.id]; tw.updatedAt = now();
+}
+function towelHomeLine() {
+  const tw = towels(); if (!tw) return null;
+  const jobs = weekJobs(); if (!jobs.length) return null;
+  const hl = towelHeadline(T.towelPlan(tw.piles, jobs, tw.perLoad), jobs);
+  return hl.warn ? hl.line.replace(/^.*?days\. /, 'Towels: ') : null;
+}
+
+/* Pickup check: while the job timer runs, is the agreed pickup still on? */
+const PICK_STEPS = [['rest', 'Rest of the detail'], ['vac', 'Final vacuum'], ['glass', 'Interior glass'], ['look', 'Final inspection'], ['pack', 'Pack up']];
+const PICK_MINS = { vac: 15, glass: 10, look: 8, pack: 7 };
+const nowMins = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+function serviceAvg(serviceId) {
+  const t = today(), js = S.jobs.filter(j => j.serviceId === serviceId && j.date <= t && jobMins(j) > 0 && jobMins(j) <= 960);
+  return js.length ? Math.round(js.reduce((n, j) => n + jobMins(j), 0) / js.length) : 0;
+}
+function pickupState() {
+  const t = tmr(); if (!t) return null;
+  if (!t.pickup) {
+    const b = t.bookingId && bookingById(t.bookingId), avg = (b && serviceAvg(b.serviceId)) || 120;
+    const started = new Date(t.startedAt), startMin = started.getHours() * 60 + started.getMinutes();
+    const from = b && T.toMin(b.time) !== null && b.date === today() ? T.toMin(b.time) : startMin;
+    const ready = Math.ceil((from + avg + 5) / 5) * 5, gone = Math.round(timerMs(t) / 60000);
+    t.pickup = { readyBy: T.clockOf(ready), tomorrow: ready >= 1440, handoff: 5, touched: now(),
+      steps: PICK_STEPS.map(([k, label]) => ({ k, label, mins: k === 'rest' ? Math.max(0, avg - gone - 40) : PICK_MINS[k], done: false })) };
+    persist();
+  }
+  return t.pickup;
+}
+function openPickup() { if (!pickupState()) { toast('Start the job timer first.'); return; } renderPickup(); openSheet('#pickupSheet'); clearInterval(openPickup._i); openPickup._i = setInterval(() => { if (openEl && openEl.id === 'pickupSheet') renderPickup(true); else clearInterval(openPickup._i); }, 30000); }
+function pickupText(p, t) {
+  const b = t.bookingId && bookingById(t.bookingId), c = b && b.clientId ? clientById(b.clientId) : null;
+  const who = firstName((c && c.name) || (b && b.client) || t.client || '');
+  return { body: `Hi ${who}, I expect to have your vehicle ready by ${time12(T.clockOf(p.ready))}. Does that still work for pickup?`, phone: (b && b.phone) || (c && c.phone) || '' };
+}
+function renderPickup(tick) {
+  const t = tmr(), pk = t && t.pickup; if (!pk) { closeSheet(); return; }
+  const p = T.pickupPlan({ nowMin: nowMins(), readyBy: pk.readyBy, tomorrow: pk.tomorrow, steps: pk.steps, handoff: pk.handoff });
+  const stale = !!t.pausedAt || Date.now() - Date.parse(pk.touched || 0) > 30 * 60000;
+  let top = `<p class="muted">Set the agreed pickup time below.</p>`, draft = '';
+  if (p) {
+    const later = p.ready >= 1440 ? ' tomorrow' : '';
+    top = `<div class="wrapsum"><small>${p.slack < 0 ? 'Pickup slips' : 'On track'}</small><strong>${p.slack < 0 ? 'Late by ' + hrsText(-p.slack) : 'Ready by ' + time12(T.clockOf(p.ready)) + later}</strong><span>${p.slack < 0 ? 'Allow until ' + time12(T.clockOf(p.ready)) + later + ' for the rest of the work.' : hrsText(p.slack) + ' to spare, counting ' + pk.handoff + ' min to hand back the keys.'}</span></div>`;
+    if (stale) draft = `<div class="autofill"><p class="small" style="margin:0 0 8px"><b>Check the minutes left first.</b> ${t.pausedAt ? 'The timer is paused.' : 'They haven\'t changed in over 30 minutes.'} The message waits until they're right.</p><button type="button" class="sm" data-act="pickupOk">They're right</button></div>`;
+    else if (p.slack < 0) { const m = pickupText(p, t); draft = `<h3 class="sp">Message for the client</h3><p class="draftmsg">${esc(m.body)}</p><div class="mini"><button type="button" class="sm" data-act="pickupCopy">Copy</button>${m.phone ? `<a class="sm" href="${esc(smsTo(m.phone, m.body))}">Text them</a>` : ''}</div><p class="muted small">Nothing sends by itself.</p>`; }
+  }
+  const open = pk.steps.findIndex(s => !s.done), last = pk.steps.map(s => s.done).lastIndexOf(true);
+  $('#pickupTop').innerHTML = top + draft;
+  if (tick) return;
+  $('#pickupSteps').innerHTML = pk.steps.map((s, i) => `<div class="suprow${s.done ? ' have' : ''}"><label class="field" style="flex:1;margin:0"><span>${esc(s.label)}${s.done ? ' · done' : ''}</span><input type="number" inputmode="numeric" min="0" max="600" step="1" data-pstep="${i}" value="${s.mins}"${s.done ? ' disabled' : ''}></label></div>`).join('') +
+    `<div class="mini">${open >= 0 ? `<button type="button" class="sm" data-act="pickupDone">Finish ${esc(pk.steps[open].label.toLowerCase())}</button><button type="button" class="ghost sm" data-act="pickupDelay">Add 15 min</button>` : ''}${last >= 0 ? `<button type="button" class="ghost sm" data-act="pickupBack">Reopen ${esc(pk.steps[last].label.toLowerCase())}</button>` : ''}</div>`;
+  const f = $('#pickupForm').elements; f.readyBy.value = pk.readyBy; f.tomorrow.checked = !!pk.tomorrow; f.handoff.value = pk.handoff;
+}
+function pickupTouch() { const pk = pickupState(); if (pk) { pk.touched = now(); persist(); } }
+function pickupAct(act) {
+  const pk = pickupState(); if (!pk) return;
+  const open = pk.steps.findIndex(s => !s.done), last = pk.steps.map(s => s.done).lastIndexOf(true);
+  if (act === 'pickupDone' && open >= 0) pk.steps[open].done = true;
+  else if (act === 'pickupDelay' && open >= 0) pk.steps[open].mins = Math.min(600, pk.steps[open].mins + 15);
+  else if (act === 'pickupBack' && last >= 0) pk.steps[last].done = false;
+  pickupTouch(); renderPickup();
+}
+async function pickupCopy() {
+  const t = tmr(), pk = t && t.pickup; if (!pk) return;
+  const p = T.pickupPlan({ nowMin: nowMins(), readyBy: pk.readyBy, tomorrow: pk.tomorrow, steps: pk.steps, handoff: pk.handoff }); if (!p) return;
+  toast(await copyText(pickupText(p, t).body) ? 'Message copied.' : 'Press and hold the message to copy it.');
+}
+
+/* Worth owning? Compare buying a tool with renting or borrowing it, for the jobs you expect. */
+let worthKey = null;
+const worthOf = k => ((S.settings.worth ||= {})[k] ||= { buy: '', extras: '', upkeep: '', rent: '', tripMiles: '', tripOther: '', borrow: '', useBorrow: false, jobs: '' });
+function worthHistory(key) {
+  const d = new Date(); d.setDate(d.getDate() - 90); const from = ymd(d), t = today();
+  const uses = pkg => missingFor(HBCar.PKG[pkg].parts, 'heavy').includes(key) || HBCar.PKG[pkg].parts.some(p => { const st = stepOf(p, 'heavy'); return st && st.uses.includes(key); });
+  const recent = S.jobs.filter(j => j.date >= from && j.date <= t);
+  const any = ['full', 'refresh', 'maint'].some(uses);
+  return { n: any ? recent.filter(j => uses(guessPkg(jobService(j)))).length : recent.length, matched: any };
+}
+function openWorth(key) {
+  worthKey = key; const v = worthOf(key), u = catOf(key), h = worthHistory(key);
+  if (v.jobs === '') v.jobs = h.n || 4;
+  const f = $('#worthForm').elements;
+  ['buy', 'extras', 'upkeep', 'rent', 'tripMiles', 'tripOther', 'borrow', 'jobs'].forEach(k => { f[k].value = v[k]; });
+  f.useBorrow.checked = !!v.useBorrow;
+  f.tripRate.value = S.settings.rentalRate || ''; f.tripRate.placeholder = 'e.g. ' + mileRate(yearOf(today())).rate.toFixed(2);
+  $('#worthTitle').textContent = (u ? u.name : 'This tool');
+  renderWorth(); openSheet('#worthSheet');
+}
+function renderWorth() {
+  const v = worthOf(worthKey), f = $('#worthForm').elements, h = worthHistory(worthKey);
+  const c = T.ownCosts({ ...v, tripRate: S.settings.rentalRate || 0 });
+  const m = n => money(n / 100);
+  const line = c.cross ? plural0(c.cross, 'job', 'jobs') + ' to match or beat renting' : c.fixed === 0 && c.rent === c.own ? 'Same cost either way' : 'Renting stays cheaper';
+  const diff = c.ownTotal - c.rentTotal;
+  $('#worthOut').innerHTML = `<div class="wrapsum"><small>${esc((catOf(worthKey) || {}).name || 'Tool')}</small><strong>${esc(line)}</strong><span>${m(c.fixed)} up front, then ${m(c.own)} a job to own. Renting is ${m(c.rent)} a job${c.drive ? ', with ' + m(c.drive) + ' of driving at your rental rate' : ''}.</span></div>` +
+    `<div class="kv"><div><small>Own, ${plural0(c.jobs, 'job', 'jobs')}</small><b>${m(c.ownTotal)}</b></div><div><small>Rent</small><b>${m(c.rentTotal)}</b></div>${v.useBorrow ? `<div><small>Borrow</small><b>${m(c.borrowTotal)}</b></div>` : ''}</div>` +
+    `<p class="muted small">${diff === 0 ? 'At ' + plural0(c.jobs, 'job', 'jobs') + ', owning and renting cost the same.' : 'At ' + plural0(c.jobs, 'job', 'jobs') + ', ' + (diff < 0 ? 'owning' : 'renting') + ' costs ' + m(Math.abs(diff)) + ' less.'}</p>` +
+    `<div class="mini"><button type="button" class="ghost sm" data-act="worthJobs" data-n="2">Try 2 jobs</button>${c.cross && c.cross <= 9999 ? `<button type="button" class="sm" data-act="worthJobs" data-n="${c.cross}">Try ${plural0(c.cross, 'job', 'jobs')}</button>` : ''}<button type="button" class="ghost sm" data-act="worthJobs" data-n="${h.n || 1}">My last 90 days: ${h.n}</button></div>` +
+    `<p class="muted small">${h.matched ? 'The last 90 days counts the jobs whose checklist uses this.' : 'The checklist doesn\'t use this, so the last 90 days counts every job.'}</p>`;
+  $('#worthBorrowField').hidden = !v.useBorrow;
+  if (document.activeElement !== f.jobs) f.jobs.value = v.jobs;
+}
+function onWorthInput(e) {
+  const k = e.target.name; if (!worthKey || !k) return;
+  const v = worthOf(worthKey);
+  if (k === 'tripRate') { const r = Number(e.target.value); if (e.target.value === '') delete S.settings.rentalRate; else if (Number.isFinite(r) && r >= 0 && r < 20) S.settings.rentalRate = Math.round(r * 1000) / 1000; }
+  else if (k === 'useBorrow') v.useBorrow = e.target.checked;
+  else if (k === 'jobs') v.jobs = T.whole(e.target.value) || '';
+  else if (k in v) v[k] = e.target.value === '' ? '' : Math.max(0, Number(e.target.value) || 0);
+  persist(); renderWorth();
+}
+function cleanWorth(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return {};
+  const keys = ['buy', 'extras', 'upkeep', 'rent', 'tripMiles', 'tripOther', 'borrow', 'jobs'];
+  return Object.fromEntries(Object.entries(x).filter(([k, v]) => catOf(k) && v && typeof v === 'object' && !Array.isArray(v))
+    .map(([k, v]) => [k, { ...Object.fromEntries(keys.map(f => [f, v[f] === '' || v[f] == null || !Number.isFinite(Number(v[f])) ? '' : Math.max(0, Number(v[f]))])), useBorrow: !!v.useBorrow }]));
+}
+
 /* ---------- backup ---------- */
 function stamp() { const d = new Date(); return ymd(d) + '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0'); }
 async function giveFile(name, text, type) {
@@ -1360,6 +1593,19 @@ async function exportJson(withPhotos = true) {
   const photos = withPhotos ? await photosForBackup() : [];
   const ok = await giveFile('home-base-backup-' + stamp() + '.json', JSON.stringify({ app: 'spring-cleaning-home-base', exportedAt: now(), ...S, photos }, null, 1), 'application/json');
   if (ok) { if (withPhotos) S.settings.lastBackup = now(); persist(); render(); toast(withPhotos ? 'Backup file ready' + (photos.length ? ', with ' + plural(photos.length, 'photo', 'photos') : '') + '. Keep it in Files or iCloud Drive.' : 'Backup file ready, without photos. Keep a full backup too.'); }
+}
+/* Schedule only (draft). A small Flapjack Handoff file for Morning Prep with no client details. See schedule.js.
+   It does not count as a backup, so it leaves the backup reminder alone. */
+async function exportSchedule() {
+  if (!window.HBSchedule) { toast('Schedule only needs the latest app files. Close Home Base and open it again.'); return; }
+  let out;
+  try { out = HBSchedule.build(S, { today: today(), version: VERSION }); }
+  catch (e) { toast(e && e.code === 'schedule-refused' ? e.message : 'Home Base couldn\'t make the schedule file. Your data wasn\'t changed.'); return; }
+  const c = out.counts;
+  const what = c.bookings ? plural(c.bookings, 'upcoming booking', 'upcoming bookings') + (c.noTime ? ' (' + c.noTime + ' with no start time yet)' : '') : 'No upcoming bookings';
+  if (!await confirmBox(what + ' and ' + plural(c.services, 'service average', 'service averages') + '. Only dates, times and service names go in the file. Names, phone numbers, addresses, cars, prices and notes stay in Home Base.' + (c.skipped ? ' ' + plural(c.skipped, 'booking was', 'bookings were') + ' left out because the date needs checking.' : ''), 'Save schedule file')) return;
+  const ok = await giveFile('homebase-schedule-' + stamp() + '.json', out.text, 'application/json');
+  if (ok) toast('Schedule file ready. It isn\'t a backup, so keep saving those too.');
 }
 function exportCsv() {
   const head = ['Date', 'Client', 'Vehicle', 'Size', 'Service', 'Add-ons', 'Amount', 'Tip', 'Total', 'Paid by', 'To savings', 'Minutes', 'Miles', 'Notes'];
@@ -1419,6 +1665,10 @@ async function importFile(file) {
   if (empty) { const st = data.settings; S.settings = { ...S.settings, goal: Number(st.goal) || S.settings.goal, weekStart: st.weekStart === 0 ? 0 : 1, remindDays: Number.isFinite(Number(st.remindDays)) && st.remindDays !== null ? Number(st.remindDays) : S.settings.remindDays, services: Array.isArray(st.services) && st.services.length ? st.services : S.settings.services, addons: Array.isArray(st.addons) ? st.addons : S.settings.addons, biz: { ...BIZ_DEFAULT, ...(st.biz || {}) } }; fixNumbers(); }
   if (empty && data.settings) { const p = Number(data.settings.taxPct); if (Number.isFinite(p) && p >= 0 && p <= 60) S.settings.taxPct = p; const mr = data.settings.mileRates; if (mr && typeof mr === 'object' && !Array.isArray(mr)) S.settings.mileRates = Object.fromEntries(Object.entries(mr).filter(([k, v]) => /^\d{4}$/.test(k) && typeof v === 'number' && v > 0 && v < 5)); }
   if (empty && data.settings && Array.isArray(data.settings.shortcuts)) S.settings.shortcuts = cleanShortcuts(data.settings.shortcuts);
+  /* 1.17: towel piles come back on an empty or towel-free phone; otherwise today's counts stay and only the jobs already counted are joined */
+  const inTw = cleanTowels(data.towels);
+  if (inTw && !towels()) S.towels = inTw; else if (inTw) S.towels.counted = { ...inTw.counted, ...S.towels.counted };
+  if (data.settings) { const w = cleanWorth(data.settings.worth); if (Object.keys(w).length) S.settings.worth = { ...w, ...(S.settings.worth || {}) }; const r = Number(data.settings.rentalRate); if (S.settings.rentalRate == null && Number.isFinite(r) && r >= 0 && r < 20) S.settings.rentalRate = r; }
   const ap = await restorePhotos(data.photos);
   persist(); render(); toast(`${ap ? 'Restored ' + plural(ap, 'photo', 'photos') + '. ' : ''}Restored ${aj} ${aj === 1 ? 'job' : 'jobs'}, ${ab} ${ab === 1 ? 'booking' : 'bookings'}, ${ac} ${ac === 1 ? 'client' : 'clients'}, ${ad} ${ad === 1 ? 'invoice or quote' : 'invoices and quotes'}, ${ax} ${ax === 1 ? 'expense' : 'expenses'}${ak ? ', ' : ' and '}${as} savings ${as === 1 ? 'entry' : 'entries'}${ak ? ` and ${ak} car ${ak === 1 ? 'checklist' : 'checklists'}` : ''}.`);
 }
@@ -1647,8 +1897,8 @@ function renderSupCard() {
   const card = $('#supCard'); if (!card) return;
   if (!S.supplies.length) { card.innerHTML = `<h3 style="margin:0">Stock</h3><p class="muted small" style="margin:4px 0 0">Keep what you have and what to buy, and get a warning before a detail when you're short.</p><div class="btnrow"><button type="button" data-act="openStock">Set up stock</button></div>`; return; }
   const wk = weekText(weekAhead()), low = S.supplies.filter(isLow), get = toGet().length;
-  const line = wk.warn ? wk.line : low.length ? `Low on ${low.slice(0, 3).map(s => s.name).join(', ')}.` : wk.line;
-  card.innerHTML = `<div class="save-top"><h3 style="margin:0">Stock</h3><button type="button" class="ghost sm" data-act="${get ? 'openShopping' : 'openStock'}">${get ? 'Shopping list · ' + get : 'Open'}</button></div><p class="${wk.warn || low.length ? 'warnline' : 'muted small'}" style="margin:6px 0 0">${esc(line)}</p>`;
+  const tl = towelHomeLine(), line = wk.warn ? wk.line : low.length ? `Low on ${low.slice(0, 3).map(s => s.name).join(', ')}.` : tl || wk.line;
+  card.innerHTML = `<div class="save-top"><h3 style="margin:0">Stock</h3><button type="button" class="ghost sm" data-act="${get ? 'openShopping' : 'openStock'}">${get ? 'Shopping list · ' + get : 'Open'}</button></div><p class="${wk.warn || low.length || tl ? 'warnline' : 'muted small'}" style="margin:6px 0 0">${esc(line)}</p>`;
 }
 
 /* the Stock tab */
@@ -1668,8 +1918,9 @@ function getRow(s) {
 }
 function buildRow([key, note]) {
   const u = catOf(key), s = supByKey(key), why = note || u.why;
-  const state = s ? (s.own ? '<span class="tag ok">Have it</span>' : '<span class="tag">On your list</span>') :
-    `<div class="mini"><button type="button" class="sm" data-act="upAdd" data-key="${key}">Add to list</button><button type="button" class="ghost sm" data-act="upHave" data-key="${key}">I have it</button></div>`;
+  const worth = u.kind === 'tool' && !(s && s.own) ? `<button type="button" class="ghost sm" data-act="worthOpen" data-key="${key}">Worth owning?</button>` : '';
+  const state = s ? (s.own ? '<span class="tag ok">Have it</span>' : `<div class="mini"><span class="tag">On your list</span>${worth}</div>`) :
+    `<div class="mini"><button type="button" class="sm" data-act="upAdd" data-key="${key}">Add to list</button><button type="button" class="ghost sm" data-act="upHave" data-key="${key}">I have it</button>${worth}</div>`;
   const p = pickOf(key), pick = p ? `<div class="pick"><span class="small">Pick: <b>${esc(p[0])}</b></span>${p[1] ? `<span class="small">Mix: ${esc(p[1])}</span>` : ''}<span class="muted small">${esc(p[2])}</span>${p[3] ? `<span class="muted small">${esc(p[3])}</span>` : ''}</div>` : '';
   return `<div class="uprow${s && s.own ? ' have' : ''}"><b>${esc(s ? s.name : u.name)}</b>${why ? `<p class="muted small">${esc(why)}</p>` : ''}${pick}${state}</div>`;
 }
@@ -1704,14 +1955,15 @@ function buildSet() {
 const fullMissing = () => missingFor(HBCar.PKG.full.parts, 'heavy').filter(k => !supByKey(k));
 function renderStock() {
   const get = toGet();
-  $('#supTabs').innerHTML = [['have', 'On hand'], ['get', 'To get' + (get.length ? ' (' + get.length + ')' : '')], ['up', 'Build']].map(([k, n]) => `<button type="button" data-stab="${k}" class="${supTab === k ? 'on' : ''}">${n}</button>`).join('');
+  $('#supTabs').innerHTML = [['have', 'On hand'], ['get', 'To get' + (get.length ? ' (' + get.length + ')' : '')], ['up', 'Build'], ['towels', 'Towels']].map(([k, n]) => `<button type="button" data-stab="${k}" class="${supTab === k ? 'on' : ''}">${n}</button>`).join('');
   const wk = weekAhead(), wt = weekText(wk), wc = $('#weekCard');
   wc.hidden = !S.supplies.length;
   wc.innerHTML = S.supplies.length ? `<h3 style="margin:0">Next 7 days</h3><p class="${wt.warn ? 'warnline' : 'muted'}" style="margin:6px 0 0">${esc(wt.line)}</p>` +
     (Object.keys(wk.total).length ? `<ul class="uselist">${Object.entries(wk.total).map(([id, n]) => { const s = supById(id); return `<li><span>${esc(s.name)}</span><b class="${n > s.have ? 'neg' : ''}">needs ${esc(amt(s, n))}, have ${esc(amt(s, s.have))}</b></li>`; }).join('')}</ul><p class="muted small">Counted at medium dirt for each booking's package.</p>` : '') : '';
   const missing = fullMissing();
   let h = '';
-  if (!S.supplies.length && supTab !== 'up') h = `<div class="empty">Nothing here yet.<br><br><button type="button" data-act="buildSet">Start from what you told me: shop vac, rags, drill, brushes and squeegees, plus the starter kit to get</button><br><br><button type="button" class="ghost" data-act="supSeed">Or add everything the checklist uses</button><p class="muted small" style="margin:10px 0 0">You can change or delete any of it. The amounts are starting guesses.</p></div>`;
+  if (supTab === 'towels') h = renderTowels();
+  else if (!S.supplies.length && supTab !== 'up') h = `<div class="empty">Nothing here yet.<br><br><button type="button" data-act="buildSet">Start from what you told me: shop vac, rags, drill, brushes and squeegees, plus the starter kit to get</button><br><br><button type="button" class="ghost" data-act="supSeed">Or add everything the checklist uses</button><p class="muted small" style="margin:10px 0 0">You can change or delete any of it. The amounts are starting guesses.</p></div>`;
   else if (supTab === 'have') {
     const mine = S.supplies.filter(s => s.own);
     h = (mine.length ? Object.entries(KINDS).map(([k, n]) => { const l = mine.filter(s => s.kind === k).sort((a, b) => a.name.localeCompare(b.name)); return l.length ? `<h4 class="suph">${esc(n)}</h4>${l.map(supRow).join('')}` : ''; }).join('')
@@ -2347,7 +2599,7 @@ function renderTimer() {
   const who = t.client ? firstName(t.client) : '';
   bar.className = 'timerbar on' + (t.pausedAt ? ' paused' : '');
   bar.innerHTML = `<div class="tleft"><small>${t.pausedAt ? 'Paused' : 'On the job'}${who ? ' · ' + esc(who) : ''}</small><b id="tClock">${clock(timerMs(t))}</b></div>
-    <button type="button" class="tbtn cam" data-act="phAdd" data-phfor="timer" data-phkind="before" aria-label="Take a before photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>${(t.photos || []).length ? `<i>${t.photos.length}</i>` : ''}</button><button type="button" class="tbtn" data-act="pauseTimer">${t.pausedAt ? 'Resume' : 'Pause'}</button><button type="button" class="tbtn fin" data-act="finishTimer">Finish</button>
+    <button type="button" class="tbtn cam" data-act="phAdd" data-phfor="timer" data-phkind="before" aria-label="Take a before photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>${(t.photos || []).length ? `<i>${t.photos.length}</i>` : ''}</button><button type="button" class="tbtn cam" data-act="pickupOpen" aria-label="Pickup check"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button><button type="button" class="tbtn" data-act="pauseTimer">${t.pausedAt ? 'Resume' : 'Pause'}</button><button type="button" class="tbtn fin" data-act="finishTimer">Finish</button>
     <button type="button" class="tstop" data-act="stopTimer" aria-label="Stop the timer without logging">✕</button>`;
   if (!t.pausedAt) renderTimer._i = setInterval(() => { const el = $('#tClock'); if (!el || !tmr()) { clearInterval(renderTimer._i); return; } el.textContent = clock(timerMs()); }, 1000);
 }
@@ -2843,6 +3095,20 @@ document.addEventListener('click', async e => {
   else if (act === 'exportJson') exportJson();
   else if (act === 'exportJsonLite') exportJson(false);
   else if (act === 'exportCsv') exportCsv();
+  else if (act === 'exportSchedule') exportSchedule();
+  else if (act === 'towelSetup') towelSetup(false);
+  else if (act === 'towelSetupOne') towelSetup(true);
+  else if (act === 'towelAdd') openTowelEdit(null);
+  else if (act === 'towelEdit') openTowelEdit(pileById(t.dataset.tid));
+  else if (act === 'towelWash') towelWash(t.dataset.tid);
+  else if (act === 'towelSw') { pileSwatch = t.dataset.tsw; towelSwatches(); }
+  else if (act === 'deleteTowel') { if (await confirmBox('Delete this towel color?', 'Delete')) deleteTowel(); }
+  else if (act === 'pickupOpen') openPickup();
+  else if (act === 'pickupDone' || act === 'pickupDelay' || act === 'pickupBack') pickupAct(act);
+  else if (act === 'pickupOk') { pickupTouch(); renderPickup(); }
+  else if (act === 'pickupCopy') pickupCopy();
+  else if (act === 'worthOpen') openWorth(t.dataset.key);
+  else if (act === 'worthJobs') { const v = worthOf(worthKey), n = T.whole(t.dataset.n); if (n) { v.jobs = n; persist(); renderWorth(); } }
   else if (act === 'addService') { S.settings.services.push({ id: uid(), name: 'New service', prices: { sedan: null, two: null, three: null } }); persist(); renderMore(); }
   else if (act === 'addAddon') { S.settings.addons.push({ id: uid(), name: 'New add-on', price: 0 }); persist(); renderMore(); }
   else if (act === 'delService') { const id = t.closest('[data-svc]').dataset.svc; if (S.settings.services.length > 1) { S.settings.services = S.settings.services.filter(s => s.id !== id); persist(); renderMore(); } }
@@ -2854,6 +3120,19 @@ document.addEventListener('click', async e => {
   }
 });
 $('#jobForm').addEventListener('submit', saveJob);
+$('#towelForm').addEventListener('submit', saveTowel);
+$('#worthForm').addEventListener('input', onWorthInput);
+$('#worthForm').addEventListener('submit', e => { e.preventDefault(); closeSheet(); renderStock(); });
+$('#pickupForm').addEventListener('submit', e => e.preventDefault());
+$('#pickupForm').addEventListener('input', e => {
+  const pk = pickupState(); if (!pk) return; const el = e.target;
+  if (el.name === 'readyBy') { if (T.toMin(el.value) !== null) pk.readyBy = el.value; }
+  else if (el.name === 'tomorrow') pk.tomorrow = el.checked;
+  else if (el.name === 'handoff') pk.handoff = T.whole(el.value, 120);
+  else if (el.dataset.pstep != null) { const s = pk.steps[+el.dataset.pstep]; if (s) s.mins = T.whole(el.value, 600); }
+  pk.touched = now(); persist(); renderPickup(true);
+});
+document.addEventListener('change', e => { if (e.target.id === 'towelLoad' && towels()) { S.towels.perLoad = T.whole(e.target.value, 200) || 8; S.towels.updatedAt = now(); persist(); renderStock(); } });
 $('#saveForm').addEventListener('submit', saveSaving);
 $('#expForm').addEventListener('submit', saveExpense);
 $('#driveForm').addEventListener('submit', saveDrive);
