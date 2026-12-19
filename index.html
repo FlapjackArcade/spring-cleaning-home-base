@@ -537,6 +537,77 @@ if(L.simple)d.setAttribute('data-simple','')}catch(e){}</script>
   </form>
 </div>
 
+<div class="sheet" id="towelSheet" hidden>
+  <form id="towelForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <button type="button" class="link" data-act="closeSheet">Cancel</button>
+      <b id="towelTitle">Add a color</b>
+      <button type="submit" class="link strong">Save</button>
+    </div>
+    <label class="field"><span>What it's for</span><input name="name" autocomplete="off" maxlength="40" placeholder="e.g. Glass" required></label>
+    <div class="field"><span>Towel color</span><div class="chips" id="towelSwatch"></div></div>
+    <p class="muted small">Got new towels in another color? Pick it here. The counts stay with this pile.</p>
+    <div class="grid2">
+      <label class="field"><span>Clean now</span><input name="clean" type="number" inputmode="numeric" min="0" max="9999" step="1" placeholder="0"></label>
+      <label class="field"><span>Used, waiting to wash</span><input name="used" type="number" inputmode="numeric" min="0" max="9999" step="1" placeholder="0"></label>
+    </div>
+    <label class="field"><span>Towels one job takes</span><input name="fallback" type="number" inputmode="numeric" min="0" max="99" step="1" placeholder="e.g. 3"></label>
+    <h3 class="sp">Different for a service?</h3>
+    <p class="muted small">Leave a service empty to use the number above.</p>
+    <div id="towelPer"></div>
+    <button type="submit" class="savebig">Save</button>
+    <button type="button" class="danger" id="delTowel" data-act="deleteTowel" hidden>Delete this color</button>
+  </form>
+</div>
+
+<div class="sheet" id="pickupSheet" hidden>
+  <form id="pickupForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <span></span>
+      <b>Pickup check</b>
+      <button type="button" class="link strong" data-act="closeSheet">Done</button>
+    </div>
+    <div id="pickupTop"></div>
+    <div class="grid2">
+      <label class="field"><span>Agreed pickup</span><input name="readyBy" type="time"></label>
+      <label class="field"><span>Minutes to hand back keys</span><input name="handoff" type="number" inputmode="numeric" min="0" max="120" step="1"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="tomorrow"> <span>Pickup is tomorrow</span></label>
+    <h3 class="sp">Minutes left</h3>
+    <p class="muted small">Change a number when a step will take longer. It starts from how long this service usually takes.</p>
+    <div id="pickupSteps"></div>
+  </form>
+</div>
+
+<div class="sheet" id="worthSheet" hidden>
+  <form id="worthForm" class="sheet-body" novalidate>
+    <div class="sheet-head">
+      <span></span>
+      <b id="worthTitle">Worth owning?</b>
+      <button type="submit" class="link strong">Done</button>
+    </div>
+    <div id="worthOut"></div>
+    <label class="field"><span>Jobs that would use it</span><input name="jobs" type="number" inputmode="numeric" min="1" max="9999" step="1"></label>
+    <h3 class="sp">Buying it</h3>
+    <div class="grid2">
+      <label class="field"><span>Price ($)</span><input name="buy" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+      <label class="field"><span>Accessories ($)</span><input name="extras" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+    </div>
+    <label class="field"><span>Upkeep each job ($)</span><input name="upkeep" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+    <h3 class="sp">Renting it</h3>
+    <label class="field"><span>Rental each job ($)</span><input name="rent" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+    <div class="grid2">
+      <label class="field"><span>Round trip to the rental place (miles)</span><input name="tripMiles" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0"></label>
+      <label class="field"><span>Rental driving rate ($ a mile)</span><input name="tripRate" type="number" inputmode="decimal" min="0" step="0.001"></label>
+    </div>
+    <p class="muted small">The rental driving rate is its own number, used only for trips to pick up and return rentals. Your mileage rate stays as it is.</p>
+    <label class="field"><span>Other rental costs each job ($)</span><input name="tripOther" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Deposit fees, tolls"></label>
+    <label class="check"><input type="checkbox" name="useBorrow"> <span>Compare borrowing too</span></label>
+    <label class="field" id="worthBorrowField" hidden><span>Borrowing each job ($)</span><input name="borrow" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Gas, a thank-you"></label>
+    <button type="submit" class="savebig">Done</button>
+  </form>
+</div>
+
 <div class="sheet" id="pasteSheet" hidden>
   <div class="sheet-body">
     <div class="sheet-head">
@@ -633,6 +704,7 @@ if(L.simple)d.setAttribute('data-simple','')}catch(e){}</script>
 
 <script src="car.js"></script>
 <script src="schedule.js"></script>
+<script src="tools.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
