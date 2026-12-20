@@ -1,6 +1,6 @@
 /* Spring Cleaning home base. Everything is stored on this phone (IndexedDB, with localStorage as a fallback). */
 {
-const VERSION = '1.17.0';
+const VERSION = '1.18.0';
 const SIZES = [['sedan', 'Sedan'], ['two', '2-row SUV/truck'], ['three', '3-row']];
 const METHODS = ['Cash', 'Card', 'Zelle', 'Venmo', 'Cash App', 'Square', 'Check', 'Other'];
 const DEFAULT_SERVICES = [
@@ -453,6 +453,9 @@ function saveJob(e) {
   const towelNote = old ? '' : towelsUse(j);
   const pb = !old && pendingBooking && bookingById(pendingBooking.id);
   if (pb) { Object.assign(pb, { status: 'done', jobId: j.id, updatedAt: now() }); S.checks.forEach(ch => { if (ch.bookingId === pb.id && !ch.jobId) { ch.jobId = j.id; ch.updatedAt = now(); } }); pendingBooking = null; }
+  /* 1.18 job done: bring its checklist's product count up to date. applyUsage only moves what changed since the
+     last count, so a job that's already counted, edited or saved again is never charged twice. */
+  if (!old) { const jc = checkForJob(j); if (jc) applyUsage(jc); }
   if (!old && form.fromTimer) S.timer = null;
   persist(); closeSheet(); render();
   if (!old) openWrap(j);
@@ -1349,6 +1352,8 @@ function toast(text, btn, fn) {
    The math lives in tools.js. Towels sit on the Stock tab, Pickup check on the running job timer,
    and Worth owning? on each tool in the Build list that you don't have yet. */
 const T = window.HBTools;
+/* 1.18 Running low and the supplies file for Basket (supplies.js, handoff-round2.js). Older test pages load without them. */
+const HS = window.HBSupplies || null;
 const SWATCH = [['blue', 'Blue', '#2f6fd6'], ['green', 'Green', '#2e9a5a'], ['yellow', 'Yellow', '#e3b51c'], ['red', 'Red', '#d24a3d'], ['orange', 'Orange', '#e57a2b'], ['purple', 'Purple', '#7b55c7'],
   ['pink', 'Pink', '#d9579a'], ['gray', 'Gray', '#8a8f98'], ['white', 'White', '#f2f2f2'], ['black', 'Black', '#2a2a2a']];
 const swatchOf = k => SWATCH.find(s => s[0] === k) || SWATCH[7];
@@ -1362,6 +1367,7 @@ function cleanTowels(x) {
   const piles = x.piles.filter(p => p && typeof p.id === 'string' && typeof p.name === 'string' && p.name.trim()).slice(0, 20).map(p => ({
     id: p.id, name: p.name.slice(0, 40), swatch: SWATCH.some(s => s[0] === p.swatch) ? p.swatch : 'gray', clean: w(p.clean), used: w(p.used), fallback: T.whole(p.fallback, 99),
     per: Object.fromEntries(Object.entries(p.per && typeof p.per === 'object' && !Array.isArray(p.per) ? p.per : {}).filter(([k, v]) => typeof k === 'string' && Number.isFinite(Number(v)) && v !== '' && v !== null).map(([k, v]) => [k, T.whole(v, 99)])),
+    ...(HS && HS.pileMark(p) !== null ? { low: HS.pileMark(p) } : {}),
     updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now() }));
   if (!piles.length) return null;
   const counted = Object.fromEntries(Object.entries(x.counted && typeof x.counted === 'object' && !Array.isArray(x.counted) ? x.counted : {})
@@ -1410,7 +1416,7 @@ let editingPile = null, pileSwatch = 'gray';
 function openTowelEdit(p) {
   editingPile = p || null; pileSwatch = p ? p.swatch : 'gray';
   const f = $('#towelForm').elements; $('#towelForm').reset();
-  f.name.value = p ? p.name : ''; f.clean.value = p ? p.clean : ''; f.used.value = p ? p.used : ''; f.fallback.value = p ? p.fallback : 3;
+  f.name.value = p ? p.name : ''; f.clean.value = p ? p.clean : ''; f.used.value = p ? p.used : ''; f.fallback.value = p ? p.fallback : 3; f.low.value = p && HS && HS.pileMark(p) !== null ? HS.pileMark(p) : '';
   $('#towelTitle').textContent = p ? 'Edit ' + p.name : 'Add a color';
   $('#delTowel').hidden = !p;
   $('#towelPer').innerHTML = S.settings.services.filter(s => s.name).map(s => `<label class="field"><span>${esc(s.name)}</span><input type="number" inputmode="numeric" min="0" max="99" step="1" data-tper="${esc(s.id)}" placeholder="Same as above" value="${p && p.per[s.id] != null ? p.per[s.id] : ''}"></label>`).join('');
@@ -1428,6 +1434,7 @@ function saveTowel(e) {
   document.querySelectorAll('#towelPer [data-tper]').forEach(i => { if (i.value !== '') per[i.dataset.tper] = T.whole(i.value, 99); });
   const p = editingPile ? pileById(editingPile.id) : { id: uid() + Math.random().toString(36).slice(2, 5) };
   Object.assign(p, { name: name.slice(0, 40), swatch: pileSwatch, clean: T.whole(f.clean.value), used: T.whole(f.used.value), fallback: T.whole(f.fallback.value, 99), per, updatedAt: now() });
+  if (f.low.value.trim() === '') delete p.low; else p.low = T.whole(f.low.value);
   if (!editingPile) S.towels.piles.push(p);
   S.towels.updatedAt = now(); persist(); closeSheet(); renderStock();
   toast(editingPile ? name + ' saved.' : name + ' added.');
@@ -1464,6 +1471,68 @@ function towelHomeLine() {
   const jobs = weekJobs(); if (!jobs.length) return null;
   const hl = towelHeadline(T.towelPlan(tw.piles, jobs, tw.perLoad), jobs);
   return hl.warn ? hl.line.replace(/^.*?days\. /, 'Towels: ') : null;
+}
+
+/* ---------- 1.18 Running low and the supplies file for Basket ----------
+   A supply is low at or under its "Warn me at" mark (ounces or pieces); a towel color at or under its own
+   "Running low at" mark of clean towels. Towels that only need a wash stay off the Basket file. The file is
+   contract B (homebase.supplies) of Flapjack round 2: supply names and how many to buy, nothing about clients. */
+function lowNow() {
+  if (!HS) return S.supplies.filter(isLow).map(s => ({ from: 'supply', id: s.id, name: s.name, level: s.have > 0 ? 'low' : 'out', buy: true, wash: false, have: s.have }));
+  const tw = towels();
+  const picks = {}; Object.entries(PICKS).forEach(([k, p]) => { if (p && p[0] && p[0] !== 'No proven pick yet') picks[k] = p[0]; });
+  return HS.lowList({ supplies: S.supplies, piles: tw ? tw.piles : [], weekUse: S.supplies.length ? weekAhead().total : {}, picks,
+    swatchName: Object.fromEntries(SWATCH.map(([k, n]) => [k, n])) });
+}
+function lowRow(x) {
+  if (x.from === 'supply') { const s = supById(x.id); return s ? getRow(s) : ''; }
+  const p = pileById(x.id); if (!p) return '';
+  const sw = SWATCH.find(w => w[0] === p.swatch) || SWATCH[SWATCH.length - 1];
+  const why = `${plural0(p.clean, 'clean', 'clean')}, ${p.used} in the wash · ` + (x.buy ? 'buy ' + x.need : 'a wash covers it');
+  return `<div class="suprow low"><button type="button" class="supname" data-act="towelEdit" data-tid="${esc(p.id)}"><b><i class="swatch" style="background:${sw[2]}"></i>${esc(x.name)}</b><span class="muted small">${esc(why)}</span></button>` +
+    (p.used ? `<button type="button" class="ghost sm" data-act="towelWash" data-tid="${esc(p.id)}">Washed ${Math.min(S.towels.perLoad, p.used)}</button>` : '') + `</div>`;
+}
+function lowBlock(list) {
+  if (!list.length) return '';
+  const buy = list.filter(x => x.buy).length;
+  return '<h4 class="suph">Running low</h4>' + list.map(lowRow).join('') +
+    (HS ? `<div class="docacts lowacts">${buy ? `<button type="button" data-act="lowBasket">Save for Basket (${buy})</button><button type="button" class="ghost" data-act="lowCopy">Copy for Basket</button>` : ''}</div>` +
+      `<p class="muted small">${buy ? 'Basket adds these to its Detailing section and never doubles a row. Only supply names and how many to buy go in the file.' : 'Nothing here needs buying. A wash covers the towels.'}</p>` : '');
+}
+/* the file's text, or null after telling the person why not */
+function suppliesText() {
+  if (!HS || !window.FlapjackHandoffLite) { toast('The Basket file needs the latest app files. Close Home Base and open it again.'); return null; }
+  try { return HS.buildFile(lowNow(), { lite: window.FlapjackHandoffLite, version: VERSION, asOf: today() }); }
+  catch (e) { toast(e && /^supplies-/.test(e.code || '') ? e.message : 'Home Base couldn\'t make the Basket file. Your data wasn\'t changed.'); return null; }
+}
+async function lowBasket(copy) {
+  const out = suppliesText(); if (!out) return;
+  const names = out.items.map(x => x.name), list = names.slice(0, 4).join(', ') + (names.length > 4 ? ' and ' + (names.length - 4) + ' more' : '');
+  if (copy) {
+    try { await navigator.clipboard.writeText(out.text); toast(`Copied ${plural(names.length, 'supply', 'supplies')} for Basket: ${list}. Paste it in Basket's import.`); }
+    catch (e) { toast('Copying didn\'t work on this phone. Use Save for Basket instead.'); }
+    return;
+  }
+  if (!await confirmBox(`${plural(names.length, 'supply', 'supplies')} to buy: ${list}. Only supply names and how many to buy go in the file. Clients, cars, prices and notes stay in Home Base.`, 'Save Basket file')) return;
+  const ok = await giveFile('homebase-supplies-' + today() + '.json', out.text, 'application/json');
+  if (ok) toast('Basket file ready. Open it in Basket to add these to Detailing.');
+}
+/* Job done: what came off the shelf for this job, and anything now at or under its mark */
+function shelfFor(j) {
+  const tw = towels(), took = tw && tw.counted[j.id] ? Object.entries(tw.counted[j.id]).map(([id, n]) => [pileById(id), n]).filter(([p, n]) => p && n > 0) : [];
+  const ch = checkForJob(j), used = ch ? Object.entries(ch.used || {}).map(([id, n]) => [supById(id), n]).filter(([s, n]) => s && n > 0) : [];
+  return { took, used, ch };
+}
+function renderWrapShelf() {
+  const el = $('#wrapShelf'); if (!el) return;
+  const j = wrapJob && S.jobs.find(x => x.id === wrapJob.id); if (!j) { el.innerHTML = ''; return; }
+  const { took, used, ch } = shelfFor(j);
+  if (!took.length && !used.length && !towels() && !S.supplies.length) { el.innerHTML = ''; return; }
+  const low = lowNow(), rows = [...took.map(([p, n]) => [p.name + ' towels', plural0(n, 'towel', 'towels')]), ...used.map(([s, n]) => [s.name, amt(s, n)])];
+  el.innerHTML = `<h3 class="sp">Off your shelf</h3>` +
+    (rows.length ? `<ul class="uselist">${rows.map(([a, b]) => `<li><span>${esc(a)}</span><b>${esc(b)}</b></li>`).join('')}</ul>` : '') +
+    `<p class="muted small" style="margin:6px 2px 0">${rows.length ? 'Counted once for this job. Editing it later takes nothing more.' : ch ? 'Its checklist hasn\'t counted any product yet. Product comes off as parts turn green.' : 'Mark parts green on the car checklist and their product comes off your stock.'}</p>` +
+    (low.length ? `<p class="warnline" style="margin:8px 2px 0">Running low: ${esc(low.slice(0, 3).map(x => x.name).join(', '))}${low.length > 3 ? ' and ' + (low.length - 3) + ' more' : ''}.</p><div class="btnrow tight">${HS && low.some(x => x.buy) ? '<button type="button" class="sm" data-act="lowBasket">Save for Basket</button>' : ''}<button type="button" class="ghost sm" data-act="openShopping">See Running low</button></div>` : '');
 }
 
 /* Pickup check: while the job timer runs, is the agreed pickup still on? */
@@ -1793,7 +1862,8 @@ const amt = (s, n) => s.unit === 'oz' ? r1(n) + ' oz' : r1(n) + (r1(n) === 1 ? '
 const supById = id => S.supplies.find(s => s.id === id);
 const supByKey = k => S.supplies.find(s => s.key === k);
 const haveKey = k => S.supplies.some(s => s.own && s.key === k);
-const isLow = s => s.own && s.unit === 'oz' && s.low > 0 && s.have <= s.low;
+/* 1.18: pieces count too, once they have a low mark */
+const isLow = s => s.own && s.low > 0 && s.have <= s.low;
 const toGet = () => S.supplies.filter(s => !s.own || isLow(s));
 const stepOf = (p, lvl) => (HBCar.STEPS[p] || {})[lvl || 'med'];
 /* does supply s get used on part p at this level */
@@ -1896,7 +1966,7 @@ function weekText(wk) {
 function renderSupCard() {
   const card = $('#supCard'); if (!card) return;
   if (!S.supplies.length) { card.innerHTML = `<h3 style="margin:0">Stock</h3><p class="muted small" style="margin:4px 0 0">Keep what you have and what to buy, and get a warning before a detail when you're short.</p><div class="btnrow"><button type="button" data-act="openStock">Set up stock</button></div>`; return; }
-  const wk = weekText(weekAhead()), low = S.supplies.filter(isLow), get = toGet().length;
+  const wk = weekText(weekAhead()), low = lowNow(), get = toGet().length + low.filter(x => x.from === 'towel').length;
   const tl = towelHomeLine(), line = wk.warn ? wk.line : low.length ? `Low on ${low.slice(0, 3).map(s => s.name).join(', ')}.` : tl || wk.line;
   card.innerHTML = `<div class="save-top"><h3 style="margin:0">Stock</h3><button type="button" class="ghost sm" data-act="${get ? 'openShopping' : 'openStock'}">${get ? 'Shopping list · ' + get : 'Open'}</button></div><p class="${wk.warn || low.length || tl ? 'warnline' : 'muted small'}" style="margin:6px 0 0">${esc(line)}</p>`;
 }
@@ -1906,7 +1976,7 @@ let supTab = 'have', editingSup = null, supKind = 'chem', supOwn = true, supOn =
 function openStock(tab) { if (openEl) closeSheet(); curCheck = null; supTab = tab || 'have'; if (view === 'stock') render(); else location.hash = '#stock'; }
 function supRow(s) {
   const pct = s.unit === 'oz' && s.size > 0 ? Math.min(100, s.have / s.size * 100) : null;
-  const level = s.unit === 'oz' ? `${amt(s, s.have)}${s.size ? ' of ' + amt(s, s.size) : ''}` : s.have > 0 ? amt(s, s.have) : 'Have it';
+  const level = s.unit === 'oz' ? `${amt(s, s.have)}${s.size ? ' of ' + amt(s, s.size) : ''}` : s.have > 0 || s.low > 0 ? amt(s, s.have) : 'Have it';
   return `<div class="suprow${isLow(s) ? ' low' : ''}"><button type="button" class="supname" data-sup="${esc(s.id)}"><b>${esc(s.name)}</b><span class="muted small">${esc(level)}${isLow(s) ? ' · <span class="flag">Low</span>' : ''}</span>` +
     (pct === null ? '' : `<span class="supbar"><i style="width:${pct.toFixed(0)}%"></i></span>`) + `</button>` +
     (s.unit === 'oz' ? `<button type="button" class="ghost sm" data-act="supRefill" data-sid="${esc(s.id)}">Refilled</button>` : '') + `</div>`;
@@ -1955,7 +2025,8 @@ function buildSet() {
 const fullMissing = () => missingFor(HBCar.PKG.full.parts, 'heavy').filter(k => !supByKey(k));
 function renderStock() {
   const get = toGet();
-  $('#supTabs').innerHTML = [['have', 'On hand'], ['get', 'To get' + (get.length ? ' (' + get.length + ')' : '')], ['up', 'Build'], ['towels', 'Towels']].map(([k, n]) => `<button type="button" data-stab="${k}" class="${supTab === k ? 'on' : ''}">${n}</button>`).join('');
+  const lowL = lowNow(), getN = get.length + lowL.filter(x => x.from === 'towel').length;
+  $('#supTabs').innerHTML = [['have', 'On hand'], ['get', 'To get' + (getN ? ' (' + getN + ')' : '')], ['up', 'Build'], ['towels', 'Towels']].map(([k, n]) => `<button type="button" data-stab="${k}" class="${supTab === k ? 'on' : ''}">${n}</button>`).join('');
   const wk = weekAhead(), wt = weekText(wk), wc = $('#weekCard');
   wc.hidden = !S.supplies.length;
   wc.innerHTML = S.supplies.length ? `<h3 style="margin:0">Next 7 days</h3><p class="${wt.warn ? 'warnline' : 'muted'}" style="margin:6px 0 0">${esc(wt.line)}</p>` +
@@ -1963,19 +2034,20 @@ function renderStock() {
   const missing = fullMissing();
   let h = '';
   if (supTab === 'towels') h = renderTowels();
+  else if (!S.supplies.length && supTab === 'get' && lowL.length) h = lowBlock(lowL);
   else if (!S.supplies.length && supTab !== 'up') h = `<div class="empty">Nothing here yet.<br><br><button type="button" data-act="buildSet">Start from what you told me: shop vac, rags, drill, brushes and squeegees, plus the starter kit to get</button><br><br><button type="button" class="ghost" data-act="supSeed">Or add everything the checklist uses</button><p class="muted small" style="margin:10px 0 0">You can change or delete any of it. The amounts are starting guesses.</p></div>`;
   else if (supTab === 'have') {
     const mine = S.supplies.filter(s => s.own);
     h = (mine.length ? Object.entries(KINDS).map(([k, n]) => { const l = mine.filter(s => s.kind === k).sort((a, b) => a.name.localeCompare(b.name)); return l.length ? `<h4 class="suph">${esc(n)}</h4>${l.map(supRow).join('')}` : ''; }).join('')
       : '<div class="empty">Nothing marked as on hand yet.</div>') + `<div class="docacts"><button type="button" class="ghost" data-act="supAdd">Add a supply</button></div>`;
   } else if (supTab === 'get') {
-    const low = get.filter(s => s.own), buy = get.filter(s => !s.own);
+    const buy = get.filter(s => !s.own);
     const pos = s => { const i = levelOf(s.key); return i < 0 ? 999 : i * 100 + LEVELS[i].items.findIndex(([k]) => k === s.key); };
     const groups = LEVELS.map((l, i) => [l.name, buy.filter(s => s.key && levelOf(s.key) === i).sort((a, b) => pos(a) - pos(b))]).concat([['Other things you added', buy.filter(s => !s.key || levelOf(s.key) < 0)]]).filter(([, l]) => l.length);
     h = (missing.length ? `<div class="autofill"><p class="muted small" style="margin:0 0 8px">${missing.length} ${missing.length === 1 ? 'thing the checklist steps use isn\'t' : 'things the checklist steps use aren\'t'} on hand or on this list.</p><button type="button" data-act="supFill">Add ${missing.length === 1 ? 'it' : 'them'} to the list</button></div>` : '') +
-      (low.length ? '<h4 class="suph">Running low</h4>' + low.map(getRow).join('') : '') +
+      lowBlock(lowL) +
       groups.map(([n, l]) => `<h4 class="suph">${esc(n)}</h4>` + l.map(getRow).join('')).join('') +
-      (get.length ? '' : missing.length ? '' : '<div class="empty">Nothing to get right now.</div>') +
+      (get.length || lowL.length ? '' : missing.length ? '' : '<div class="empty">Nothing to get right now.</div>') +
       `<div class="docacts">${get.length ? '<button type="button" class="ghost" data-act="supCopy">Copy the list</button>' : ''}<button type="button" class="ghost" data-act="supAddGet">Add something</button></div>`;
   } else h = renderBuild();
   $('#supList').innerHTML = h;
@@ -2010,6 +2082,8 @@ function saveSup(e) {
 }
 function supSnapshot(s, fn) { const old = { ...s }; fn(); s.updatedAt = now(); persist(); render(); return () => { Object.assign(s, old); persist(); render(); }; }
 function supGot(s) {
+  /* 1.18: pieces with a low mark and no full size need the new count typed in */
+  if (s.own && s.unit === 'count' && s.low > 0 && !(s.size > s.have)) { openSupEdit(s); toast('Type how many you have now.'); return; }
   const undo = supSnapshot(s, () => { s.own = true; if (s.unit === 'oz') s.have = s.size || s.have; else if (!s.have && s.size) s.have = s.size; });
   toast(s.name + ' is on the shelf now.', 'Undo', undo);
 }
@@ -2645,7 +2719,7 @@ function renderWrap() {
     (hasLink ? '' : `<p class="muted small" style="margin:6px 2px 0">Add your review link under More and it goes in this text.</p>`) +
     `<p class="muted small" style="margin:6px 2px 0">Nothing sends by itself. Text opens Messages for you to send.</p>`;
   const inv = S.docs.find(d => d.jobId === j.id && d.kind === 'invoice');
-  renderWrapPhotos();
+  renderWrapPhotos(); renderWrapShelf();
   $('#wrapMore').innerHTML = `<button type="button" class="ghost" data-act="wrapInvoice">${inv ? 'Open its invoice' : 'Make a receipt'}</button><button type="button" class="ghost" data-act="wrapEdit">Edit the job</button>`;
 }
 function wrapPlan(p) {
@@ -2789,7 +2863,7 @@ function hubToggle(g) {
 }
 /* Find: tools first, then clients, then a jobs search */
 const findNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-const FIND_ALSO = { jobs: 'history done list', upcoming: 'bookings schedule calendar', checklist: 'car parts dirt', paste: 'booking desk import', docs: 'invoices quotes list', unpaid: 'owed money', money: 'earnings income weeks months report', savings: 'goal move', setAside: 'savings', expense: 'gas receipt cost', miles: 'mileage drive', taxes: 'tax irs set aside', stock: 'supplies inventory chemicals', shopping: 'buy list to get', build: 'starter kit upgrades boss products', post: 'instagram facebook tiktok social photos share', settings: 'more business details prices services social review reminder', backup: 'save export', restore: 'import backup file', timer: 'clock start stop', client: 'new customer', clients: 'customers people' };
+const FIND_ALSO = { jobs: 'history done list', upcoming: 'bookings schedule calendar', checklist: 'car parts dirt', paste: 'booking desk import', docs: 'invoices quotes list', unpaid: 'owed money', money: 'earnings income weeks months report', savings: 'goal move', setAside: 'savings', expense: 'gas receipt cost', miles: 'mileage drive', taxes: 'tax irs set aside', stock: 'supplies inventory chemicals', shopping: 'buy list to get running low basket', build: 'starter kit upgrades boss products', post: 'instagram facebook tiktok social photos share', settings: 'more business details prices services social review reminder', backup: 'save export', restore: 'import backup file', timer: 'clock start stop', client: 'new customer', clients: 'customers people' };
 function openFind() { $('#findQ').value = ''; renderFind(); openSheet('#findSheet'); setTimeout(() => { try { $('#findQ').focus(); } catch (e) {} }, 60); }
 function renderFind() {
   const q = findNorm($('#findQ').value.trim());
@@ -3101,6 +3175,8 @@ document.addEventListener('click', async e => {
   else if (act === 'towelAdd') openTowelEdit(null);
   else if (act === 'towelEdit') openTowelEdit(pileById(t.dataset.tid));
   else if (act === 'towelWash') towelWash(t.dataset.tid);
+  else if (act === 'lowBasket') lowBasket(false);
+  else if (act === 'lowCopy') lowBasket(true);
   else if (act === 'towelSw') { pileSwatch = t.dataset.tsw; towelSwatches(); }
   else if (act === 'deleteTowel') { if (await confirmBox('Delete this towel color?', 'Delete')) deleteTowel(); }
   else if (act === 'pickupOpen') openPickup();
