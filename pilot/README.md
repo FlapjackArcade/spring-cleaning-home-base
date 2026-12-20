@@ -17,8 +17,16 @@ A small **Core pilot** card sits in the corner. It is off until you turn it on.
 - **Turn on:** paste a one-time `homebase` invitation from the Core terminal.
   The token stays in this page's memory only, so a reload forgets it.
 - **First copy:** before anything goes, the card shows what would be sent
-  (upcoming bookings, how many have no time, service averages), built from the
-  saved state. Nothing is sent until you tap **Publish this copy**.
+  (upcoming bookings with their day, start time or "no start time" and service,
+  how many have no time, service averages), built from the saved state. Nothing
+  is sent until you tap **Publish this copy**.
+- **What you checked is what goes.** Publish first waits for any save still
+  being written, then rebuilds the copy from the latest saved schedule (another
+  window's saves included) and compares it with the one you checked. If any
+  booking was added, removed or moved, gained or lost a start time, or a service
+  average changed, nothing is sent: the card says what changed and asks you to
+  **Check again**. A time move that keeps every count the same still counts. An
+  edit saved here while the check is open marks it out of date straight away.
 - **After each local save,** the copy that was actually written to storage goes
   through `schedule.js` (the same writer as More → Schedule only, for Morning
   Prep) and `publisher.saved()`. Only service averages and each upcoming booking's
@@ -34,7 +42,8 @@ A small **Core pilot** card sits in the corner. It is off until you turn it on.
   the last copy Core received.
 - **Competing revision:** Home Base stops sending, shows the check again and
   waits for you to tap **Publish this copy**. It never retries by replacing the
-  revision on its own.
+  revision on its own, and the same comparison runs first: an edit after that
+  check needs a fresh check.
 - **Revoked:** the card says "Pair again". Saving here carries on.
 - **Closed tab:** pair again (revoke the old Home Base pairing first, Core only
   allows one). The first copy is rebuilt from the last saved state, including any
@@ -42,12 +51,15 @@ A small **Core pilot** card sits in the corner. It is off until you turn it on.
 
 ## How it's built
 
-- `serve.mjs` serves the app files with the two hooks in `hook.mjs` applied in
-  memory (one line after the local save in `persist()`, and a read-only bridge
-  for the saved state, today and VERSION). Each hook needs its anchor exactly once,
-  or the server refuses to start. No service worker. A Content Security Policy
-  allows connections only to itself and the relay, and the one inline script by
-  hash. It answers only to its exact loopback Host.
+- `serve.mjs` serves the app files with the four hooks in `hook.mjs` applied in
+  memory: `persist()` marks a save as pending from the moment it is scheduled
+  until it is written, then hands the copy that was actually saved to the pilot;
+  a read-only bridge exposes the saved state, whether a save is pending, today and
+  VERSION; and the service worker registration is switched off. Each hook needs
+  its anchor exactly once, or the server refuses to start. No `sw.js` is served
+  and nothing registers one. A Content Security Policy allows connections only
+  to itself and the relay, and the one inline script by hash. It answers only to
+  its exact loopback Host.
 - `core-sync.mjs` is Core's `browser/sync.mjs`, read from your local Core checkout
   and refused unless it matches the pinned SHA-256 (Core 8d64b8a). Core is private,
   so its code is never copied into this public repo.
@@ -76,9 +88,13 @@ loopback port, with fictional records, and Core's pinned Morning Prep reader:
 off by default; check before the first copy; normal save, time change, TBD and
 cancellation through Home Base's own booking form; offline edits; a lost
 acknowledgement (duplicate delivery); a competing revision; skipped projections;
-revocation; a closed tab; and that no client detail, note, price, raw ID or token
-appears in any request or in storage. The published files' hashes are checked
-before and after.
+revocation; a closed tab; an edit after the check (a second missing time, and a
+same-count time move); a save from another window caught at publish time; a
+Publish tapped while a save is still being written; the same comparison after a
+competing revision; no service worker registration (with the published app as
+the control); and that no client detail, note, price, raw ID or token appears in
+any request or in storage. The published files' hashes are checked before and
+after.
 
 ## Roll back
 

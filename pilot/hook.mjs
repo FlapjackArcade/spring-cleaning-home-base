@@ -7,6 +7,9 @@ const BRIDGE = `/* Core pilot bridge · added in memory by pilot/serve.mjs for t
 window.HomeBasePilotHost = Object.freeze({
   // The state as it was last persisted, read back from storage (after a reload too).
   load: async () => { const s = await load(); return s && s.settings ? JSON.parse(JSON.stringify(s)) : null; },
+  // True while a local save is scheduled or still being written, so the pilot never
+  // compares or publishes a copy that is about to be replaced.
+  saving: () => pilotSaving,
   today: () => today(),
   version: VERSION
 });
@@ -16,8 +19,17 @@ export const APP_ANCHORS = [
   // After a successful local save, hand the copy that was actually persisted to the pilot.
   ["    try { localStorage.setItem(LSKEY, JSON.stringify(copy)); ok = true; } catch (e) {}\n",
    "    try { localStorage.setItem(LSKEY, JSON.stringify(copy)); ok = true; } catch (e) {}\n" +
+   "    if (pilotMine === pilotSeq) pilotSaving = false;\n" +
    "    if (ok && window.HomeBasePilot) window.HomeBasePilot.saved(copy);\n"],
-  ['/* ---------- helpers ---------- */', BRIDGE + '/* ---------- helpers ---------- */']
+  ['/* ---------- helpers ---------- */', BRIDGE + '/* ---------- helpers ---------- */'],
+  // Track a save from the moment it is scheduled (persist() waits 150 ms) until it is written.
+  ["function persist() {\n  clearTimeout(saveTimer);\n  saveTimer = setTimeout(async () => {\n    const copy = JSON.parse(JSON.stringify(S));",
+   "let pilotSeq = 0, pilotSaving = false;\nfunction persist() {\n  clearTimeout(saveTimer); pilotSeq++; pilotSaving = true;\n" +
+   "  saveTimer = setTimeout(async () => {\n    const pilotMine = pilotSeq;\n    const copy = JSON.parse(JSON.stringify(S));"],
+  // The development copy never registers a service worker, so nothing is cached and no
+  // stale copy can outlive the pilot. The published app keeps its own registration.
+  ["if ('serviceWorker' in navigator && !inFrame) {",
+   "if (false /* Core pilot development copy: no service worker */ && 'serviceWorker' in navigator && !inFrame) {"]
 ];
 
 function once(text, find, label) {
