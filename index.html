@@ -288,6 +288,7 @@ if(L.simple)d.setAttribute('data-simple','')}catch(e){}</script>
       <button type="button" class="link strong" data-act="closeSheet">Done</button>
     </div>
     <div id="wrapTop"></div>
+    <div id="wrapShelf"></div>
     <div id="wrapNext"></div>
     <div id="wrapAsk"></div>
     <div id="wrapPhotos"></div>
@@ -552,6 +553,8 @@ if(L.simple)d.setAttribute('data-simple','')}catch(e){}</script>
       <label class="field"><span>Used, waiting to wash</span><input name="used" type="number" inputmode="numeric" min="0" max="9999" step="1" placeholder="0"></label>
     </div>
     <label class="field"><span>Towels one job takes</span><input name="fallback" type="number" inputmode="numeric" min="0" max="99" step="1" placeholder="e.g. 3"></label>
+    <label class="field"><span>Running low at (clean towels)</span><input name="low" type="number" inputmode="numeric" min="0" max="9999" step="1" placeholder="No warning"></label>
+    <p class="muted small">At or under this many clean, the color shows on Running low. Leave it empty for no warning.</p>
     <h3 class="sp">Different for a service?</h3>
     <p class="muted small">Leave a service empty to use the number above.</p>
     <div id="towelPer"></div>
@@ -705,6 +708,8 @@ if(L.simple)d.setAttribute('data-simple','')}catch(e){}</script>
 <script src="car.js"></script>
 <script src="schedule.js"></script>
 <script src="tools.js"></script>
+<script src="handoff-round2.js"></script>
+<script src="supplies.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
