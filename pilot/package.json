@@ -1,0 +1,14 @@
+{
+  "name": "home-base-core-pilot",
+  "private": true,
+  "description": "Local development copy of Home Base with the Flapjack Core 0.6 pilot. Not part of the published app.",
+  "type": "module",
+  "engines": {"node": ">=24.0.0"},
+  "scripts": {
+    "start": "node serve.mjs",
+    "test": "node --test test/pilot.test.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  }
+}
