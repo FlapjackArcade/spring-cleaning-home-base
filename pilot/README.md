@@ -26,13 +26,22 @@ A small **Core pilot** card sits in the corner. It is off until you turn it on.
   booking was added, removed or moved, gained or lost a start time, or a service
   average changed, nothing is sent: the card says what changed and asks you to
   **Check again**. A time move that keeps every count the same still counts. An
-  edit saved here while the check is open marks it out of date straight away.
-- **After each local save,** the copy that was actually written to storage goes
+  edit saved here while the check is open marks it out of date straight away, and
+  changing it back doesn't undo that.
+- **An approval lasts until the copy leaves.** The saved schedule is read again
+  after Core gives its revision, right before the copy goes. If a save landed or is
+  still being written at any point until then, nothing is sent.
+- **Skipped bookings block the check.** If any booking can't be sent as is,
+  **Publish this copy** is off. Fixing the booking isn't an approval: check again.
+- **Automatic publishing starts only after Core accepts a checked copy.** If Core
+  can't be reached for that first copy, nothing is queued. Tap Publish again when
+  it's back, or check again if something changed.
+- **After each later save,** the copy that was actually written to storage goes
   through `schedule.js` (the same writer as More → Schedule only, for Morning
   Prep) and `publisher.saved()`. Only service averages and each upcoming booking's
   date, time, catalogue service name and matching code leave Home Base. Never
   clients, phones, addresses, cars, prices, notes, photos or raw booking IDs.
-- **Disconnected:** saving here never waits for Core. The card shows "Offline
+- **Disconnected** (once publishing is on): saving here never waits for Core. The card shows "Offline
   since …" and that the newest copy is waiting. It retries when the browser comes
   back online, when the page becomes visible, every 20 seconds while waiting, and
   on **Retry now**. Only the newest projection goes; older waiting ones are
@@ -91,7 +100,11 @@ acknowledgement (duplicate delivery); a competing revision; skipped projections;
 revocation; a closed tab; an edit after the check (a second missing time, and a
 same-count time move); a save from another window caught at publish time; a
 Publish tapped while a save is still being written; the same comparison after a
-competing revision; no service worker registration (with the published app as
+competing revision; a skipped booking that is repaired, before the first copy and
+after a competing revision; a save, a pending save, another window's save, Check
+again and Disconnect while the last read or Core's revision is still on its way,
+for both; a first copy Core never confirmed; a save made while the checked copy is
+on the wire; no service worker registration (with the published app as
 the control); and that no client detail, note, price, raw ID or token appears in
 any request or in storage. The published files' hashes are checked before and
 after.

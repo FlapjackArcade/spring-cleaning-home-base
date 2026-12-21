@@ -11,6 +11,12 @@
 // with the checked one. Any meaningful change (a booking added, removed or moved,
 // a start time added or removed, or a service average changed) needs a fresh
 // check first, even when the counts stay the same.
+//
+// An approval belongs to one check. It ends when a newer save lands or is still
+// being written, when a new check starts, or when the pairing ends, and it is
+// asked about again after every wait, the last time right before the copy leaves.
+// A check with skipped bookings can't be approved. Saves only start publishing
+// themselves once Core has accepted a checked copy.
 
 export const RELAY = 'http://127.0.0.1:47831';
 const CODE = /^[\w-]{1,64}\.[\w-]{1,64}$/;
@@ -43,6 +49,7 @@ export function differences(before, after) {
   n(moved, 'booking moved', 'bookings moved');
   n(added, 'new booking', 'new bookings');
   n(old.size, 'booking left the schedule', 'bookings left the schedule');
+  n(Math.max(0, (after.counts?.skipped ?? 0) - (before.counts?.skipped ?? 0)), "booking can't be sent as is", "bookings can't be sent as is");
   const averages = stats => projectionKey({data: {stats, bookings: []}});
   if (averages(before.stats) !== averages(after.stats)) out.push('service averages changed');
   return out.length ? out.join(', ') : 'the schedule changed';
@@ -55,8 +62,11 @@ export function createPilot({win, host, sync, writer = win.HBSchedule, base = RE
   let phase = 'off', token = null, pub = null, preview = null;
   // reviewed: the projection the person is looking at. outdated: why it no longer
   // matches the saved schedule (publishing then needs a fresh check).
-  let reviewed = null, outdated = '', round = 0, publishing = false;
-  let lastSent = 0, offlineSince = 0, problem = '', warning = '', timer = null, dock = null, stopped = false;
+  let reviewed = null, outdated = '', round = 0, saves = 0;
+  // flight: the one approved copy on its way, for the check it belongs to. unsure: Core may
+  // have stored that copy, but its answer never arrived.
+  let flight = null, unsure = false;
+  let lastSent = 0, offlineSince = 0, problem = '', warning = '', timer = null, dock = null, look = null, stopped = false;
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const at = ms => new Date(ms).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
   const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
@@ -64,11 +74,20 @@ export function createPilot({win, host, sync, writer = win.HBSchedule, base = RE
   const clock = t => { const [h, m] = t.split(':').map(Number); return (h % 12 || 12) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
   const pause = ms => new Promise(r => win.setTimeout(r, ms));
   const reviewing = () => phase === 'review' || phase === 'conflict';
+  const busy = () => flight?.round === round;
 
   // Build what would be sent from a saved copy, without sending it.
   function project(state) {
     const {envelope, counts} = writer.build(state, {today: host.today(), version: host.version, now: 0});
     return {key: projectionKey(envelope), counts, stats: envelope.data.stats, bookings: envelope.data.bookings};
+  }
+  // Why a saved copy no longer matches the check on screen, or '' while it still does.
+  function drift(state) {
+    if (!state) return 'nothing is saved in Home Base';
+    try {
+      const latest = project(state);
+      return latest.key === reviewed.key && latest.counts.skipped === reviewed.counts.skipped ? '' : differences(reviewed, latest);
+    } catch (e) { return e.message.replace(/\.$/, ''); }
   }
   // A save scheduled a moment ago may not be on disk yet. Wait for it, briefly.
   async function settled() {
@@ -89,7 +108,8 @@ export function createPilot({win, host, sync, writer = win.HBSchedule, base = RE
     schedule(); draw();
   }
   // One place decides what an outcome means. Local saving has already happened.
-  function outcome(e) {
+  // first: a checked copy that Core has not accepted. Nothing waits or retries on its own then.
+  function outcome(e, first = false) {
     if (!e) { lastSent = now(); offlineSince = 0; problem = ''; return; }
     if (e.status === 401 || e.status === 403) return end(e.status === 401 ? 'Pair again.' : 'Pairing unavailable.');
     if (e.status === 412 || pub?.conflict) {
@@ -101,6 +121,11 @@ export function createPilot({win, host, sync, writer = win.HBSchedule, base = RE
     }
     if (e.code === 'schedule-refused' || /skipped/i.test(e.message || '')) {
       warning = 'Not sent: ' + e.message + ' Saved here. Morning Prep keeps the last copy Core received.';
+      return;
+    }
+    if (!e.status && first) {
+      unsure = true;
+      problem = 'Core did not confirm this copy. Saved here, and nothing goes on its own yet. Publish it again when Core is back.';
       return;
     }
     if (!e.status) { offlineSince ||= now(); problem = 'Core unavailable. Saved here. The newest copy goes when Core is back.'; return; }
@@ -128,13 +153,19 @@ export function createPilot({win, host, sync, writer = win.HBSchedule, base = RE
   }
   // A new publisher is a trust decision: show what would go, built from the saved state.
   async function check(next = 'review') {
-    phase = next; preview = null; reviewed = null; outdated = ''; warning = '';
+    pub?.disconnect(); pub = null;
+    phase = next; preview = null; reviewed = null; outdated = ''; warning = ''; unsure = false;
     const mine = ++round;
     draw();
     try {
-      if (!await settled()) throw Error('A change is still saving. Check again in a moment.');
-      const state = await host.load();
-      if (mine !== round) return;
+      // Read again if a save landed, or started, while the saved schedule was being read.
+      let state, seen;
+      do {
+        seen = saves;
+        if (!await settled()) throw Error('A change is still saving. Check again in a moment.');
+        state = await host.load();
+        if (mine !== round) return;
+      } while (seen !== saves || host.saving?.());
       if (!state) throw Error('Nothing saved in Home Base yet.');
       reviewed = project(state);
       preview = reviewed.counts;
@@ -145,24 +176,53 @@ export function createPilot({win, host, sync, writer = win.HBSchedule, base = RE
   // publishing again after a competing revision, rebuild from the latest saved
   // schedule; if anything that would be sent differs, ask for a fresh check.
   async function publish() {
-    if (!token || !reviewing() || publishing) return;
-    if (!reviewed || outdated) return draw();
-    publishing = true;
-    const mine = round, checked = reviewed;
+    if (!token || !reviewing() || busy()) return;
+    if (!reviewed || outdated || reviewed.counts.skipped) return draw();
+    const mine = flight = {round, wire: false, later: null}, checked = reviewed;
+    let refused = false, accepted = false;
+    const current = () => flight === mine && busy() && !!token && reviewing() && reviewed === checked && !outdated;
+    // The latest saved schedule, or null once this approval no longer stands.
+    const stands = async () => {
+      const state = await Promise.resolve(host.load()).catch(() => null);
+      if (!current()) return null;
+      outdated = host.saving?.() ? 'a change is still saving' : drift(state);
+      return outdated ? null : state;
+    };
+    // The adapter asks Core for its revision first, so read the saved schedule once more right
+    // before the checked copy leaves, and let nothing but that copy through.
+    const guarded = async (url, options) => {
+      if (options.method === 'PUT' && !accepted) {
+        const state = await stands();
+        if (state && projectionKey(JSON.parse(options.body)) !== checked.key) outdated = 'the schedule changed';
+        if (!state || outdated) { refused = true; throw Error('Not sent. The check is out of date.'); }
+        mine.wire = true;
+        draw();
+      }
+      return fetcher(url, options);
+    };
+    draw();
     try {
-      if (!await settled()) { outdated = 'a change is still saving'; return; }
-      const state = await host.load();
-      if (mine !== round || !token || !reviewing() || reviewed !== checked) return;
-      if (!state) { outdated = 'nothing is saved in Home Base'; return; }
-      let latest;
-      try { latest = project(state); } catch (e) { outdated = e.message.replace(/\.$/, ''); return; }
-      if (latest.key !== checked.key) { outdated = differences(checked, latest); return; }
-      // Same projection as checked. From here, each later save publishes itself.
+      if (!await settled()) { if (current()) outdated = 'a change is still saving'; return; }
+      const state = await stands();
+      if (!state) return;
       pub?.disconnect();
-      pub = sync.publisher({base, token, send: fetcher, writer});
-      phase = 'on'; problem = ''; reviewed = null;
-      await send1(state);
-    } finally { publishing = false; draw(); }
+      const first = pub = sync.publisher({base, token, send: guarded, writer});
+      warning = ''; unsure = false;
+      try { await first.saved(state, {today: host.today(), version: host.version}); }
+      catch (e) {
+        first.disconnect();
+        if (flight !== mine || !busy()) return;   // disconnected, or a new check started
+        pub = null;
+        if (!refused) outcome(e, true);
+        return;
+      }
+      // Core accepted exactly what was checked. From here, each later save publishes itself,
+      // starting with one that landed while the copy was already on its way.
+      accepted = true;
+      phase = 'on'; reviewed = null; outdated = '';
+      outcome();
+      if (mine.later) await send1(mine.later);
+    } finally { if (flight === mine) flight = null; schedule(); draw(); }
   }
 
   function rowsHTML(p) {
@@ -182,14 +242,15 @@ export function createPilot({win, host, sync, writer = win.HBSchedule, base = RE
     if (reviewing()) {
       const c = preview, again = '<button type="button" data-pilot="check">Check again</button>';
       const top = (problem ? `<p role="alert">${esc(problem)}</p>` : '') + (warning ? `<p role="alert">${esc(warning)}</p>` : '');
+      if (busy() && flight.wire) return head + '<p>Sending the copy you checked…</p>' + close;
       if (outdated) {
-        return head + top + `<p role="alert" data-pilot-outdated>Home Base changed since this check (${esc(outdated)}). Nothing was sent. Check the new copy before it goes.</p>` +
+        return head + top + `<p role="alert" data-pilot-outdated>Home Base changed since this check (${esc(outdated)}). ${unsure ? 'It was not sent again.' : 'Nothing was sent.'} Check the new copy before it goes.</p>` +
           again + ' ' + close;
       }
       if (!c || !reviewed) return head + top + again + ' ' + close;
       return head + top + `<p>Check before the first copy goes: ${plural(c.bookings, 'upcoming booking')}${c.noTime ? ` (${c.noTime} with no start time)` : ''} and ${plural(c.services, 'service average')}. Only dates, times, service names and matching codes leave Home Base.</p>
-${rowsHTML(reviewed)}${c.skipped ? `<p role="alert">${plural(c.skipped, 'booking')} can't be sent as is. Review ${c.skipped === 1 ? 'it' : 'them'} in Home Base.</p>` : ''}
-<button type="button" data-pilot="publish"${publishing ? ' disabled' : ''}>Publish this copy</button> ` + close;
+${rowsHTML(reviewed)}${c.skipped ? `<p role="alert">Not sent: Review skipped bookings in Home Base. ${plural(c.skipped, 'booking')} can't be sent as is, so nothing goes until ${c.skipped === 1 ? 'it is' : 'they are'} fixed and you check again.</p>` : ''}
+<button type="button" data-pilot="publish"${busy() || c.skipped ? ' disabled' : ''}>Publish this copy</button> ` + (c.skipped ? again + ' ' : '') + close;
     }
     const state = offlineSince ? `Offline since ${at(offlineSince)}` : lastSent ? `Sent ${at(lastSent)}` : 'Connected';
     return head + `<p>${esc(state)}${pub?.waiting ? ' · newest copy waiting' : ''}</p>` +
@@ -226,6 +287,11 @@ ${rowsHTML(reviewed)}${c.skipped ? `<p role="alert">${plural(c.skipped, 'booking
       dock.setAttribute('aria-label', 'Core pilot');
       dock.style.cssText = 'position:fixed;right:12px;bottom:84px;z-index:9999;max-width:300px;padding:10px 12px;border-radius:12px;' +
         'background:#10232e;color:#fff;font:13px/1.35 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.35)';
+      // The app's own button colors leave white text on white here, so give the card its own.
+      look = doc.createElement('style');
+      look.textContent = '#corePilot button{background:#fff;color:#10232e;border:0;border-radius:8px;padding:8px 12px;margin:6px 6px 0 0;font:600 13px/1.2 system-ui,sans-serif}' +
+        '#corePilot button:disabled{opacity:.45}';
+      doc.head.append(look);
       doc.body.append(dock);
       dock.addEventListener('click', onClick);
       dock.addEventListener('submit', onSubmit);
@@ -237,20 +303,21 @@ ${rowsHTML(reviewed)}${c.skipped ? `<p role="alert">${plural(c.skipped, 'booking
       stopped = true;
       pub?.disconnect(); pub = null; token = null;
       win.clearTimeout(timer);
+      if (!dock) return;                 // never started: nothing was attached
       doc.removeEventListener('visibilitychange', onVisible);
       win.removeEventListener('online', retry);
-      dock?.remove();
+      dock.remove(); look.remove();
     },
     // Called from persist() with the copy that was actually saved.
     saved(copy) {
+      saves++;
       if (phase === 'on' && pub) return send1(copy);
-      // While a check is open, a save that changes what would be sent makes the check out of date.
-      if (reviewing() && reviewed && !outdated) {
-        try {
-          const latest = project(copy);
-          if (latest.key !== reviewed.key) { outdated = differences(reviewed, latest); draw(); }
-        } catch (e) { outdated = e.message.replace(/\.$/, ''); draw(); }
-      }
+      // While a check is open, a save that changes what would be sent makes the check out of date
+      // for good: changing it back needs a fresh check too.
+      if (!reviewing() || !reviewed) return;
+      if (busy() && flight.wire) flight.later = copy;
+      const why = drift(copy);
+      if (why && why !== outdated) { outdated = why; draw(); }
     },
     pair, publish, retry, check, disconnect: () => end(),
     get state() {

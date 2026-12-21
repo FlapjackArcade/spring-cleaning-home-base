@@ -32,6 +32,13 @@ const LSKEY = 'homebase-state';
 // 150 is the fictional price; match it only as a whole number, never inside a matching code or a timestamp.
 const PRIVATE = /Sam Sample|555-0199|Sample Lane|Blue test car|gate code|fx_bk_|fx_client|"price"|\b150\b/;
 const wait = ms => new Promise(r => setTimeout(r, ms));
+// A pause a test can wait for. It fails rather than hangs if the app never gets there.
+const pausing = () => {
+  const arrived = Promise.withResolvers(), open = Promise.withResolvers();
+  const timer = setTimeout(() => { arrived.reject(Error('The pilot never reached the paused step.')); open.resolve(); }, 4000);
+  arrived.promise.then(() => clearTimeout(timer), () => {});
+  return {arrived, open, reached: arrived.promise, release: () => open.resolve()};
+};
 const repo = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const fingerprint = () => ['index.html', 'app.js', 'schedule.js', 'sw.js']
   .map(f => createHash('sha256').update(readFileSync(join(repo, f))).digest('hex')).join();
@@ -42,10 +49,11 @@ async function setup(t, {seed = fictional(), relayOff = false} = {}) {
   const base = relay.origin, port = +new URL(base).port;
   if (relayOff) await relay.close();
   const calls = [], f0 = {calls};
-  let loseNext = false;
+  let loseNext = false, gate = null;
   const as = origin => async (url, options) => {
     assert.equal(new URL(url).origin, base, 'only the loopback relay');
     calls.push({origin, method: options.method, url, body: options.body ?? '', auth: options.headers?.Authorization ?? ''});
+    if (gate && origin === HB && options.method === gate.method) { const g = gate; gate = null; g.arrived.resolve(); await g.open.promise; }
     const res = await fetch(url, {...options, headers: {...options.headers, origin}});
     if (loseNext && options.method === 'PUT' && res.ok) { loseNext = false; throw new TypeError('lost acknowledgement'); }
     return res;
@@ -63,7 +71,15 @@ async function setup(t, {seed = fictional(), relayOff = false} = {}) {
     for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, v);
     for (const m of html.matchAll(/<script src="([\w.-]+)"><\/script>/g)) w.eval(table.get('/' + m[1]).toString());
     for (let i = 0; i < 200 && !w.document.querySelector('.tabs a.on'); i++) await wait(5);
-    const pilot = createPilot({win: w, host: w.HomeBasePilotHost, sync, base, send: as(HB), retryEvery: 1e9});
+    // Lets a test pause the pilot's reads of the saved schedule after they have captured it.
+    const real = w.HomeBasePilotHost;
+    let slow = null, busySaving = false;
+    const host = {...real, saving: () => busySaving || real.saving(), load: async () => {
+      const state = await real.load();
+      if (slow) { const g = slow; slow = null; g.arrived.resolve(); await g.open.promise; }
+      return state;
+    }};
+    const pilot = createPilot({win: w, host, sync, base, send: as(HB), retryEvery: 1e9});
     let last = Promise.resolve();
     w.HomeBasePilot = Object.freeze({saved: c => (last = pilot.saved(c) || last)});
     pilot.start();
@@ -120,7 +136,8 @@ async function setup(t, {seed = fictional(), relayOff = false} = {}) {
       for (let i = 0; i < 200 && !pilot.state.reviewed && !pilot.state.warning; i++) await wait(5);
     }
     const puts = () => f0.calls.filter(c => c.method === 'PUT').length;
-    return {w, d, q, pilot, press, book, cancel, pair, publish, recheck, puts, settle, saved, form,
+    const pauseRead = () => { const g = slow = pausing(); return g; };
+    return {pauseRead, stillSaving(v) { busySaving = v; }, w, d, q, pilot, press, book, cancel, pair, publish, recheck, puts, settle, saved, form,
       dock: () => q('#corePilot').textContent.replace(/\s+/g, ' ')};
   };
   const received = async () => {
@@ -130,6 +147,17 @@ async function setup(t, {seed = fictional(), relayOff = false} = {}) {
   t.after(async () => { await relay.close(); db.close(); });
   return {db, calls, open, received, base,
     lose() { loseNext = true; },
+    // Hold Home Base's next request of this kind until release().
+    pause(method) { const g = gate = {method, ...pausing()}; return g; },
+    // Another writer with the same pairing reaches Core first.
+    async compete(time) {
+      const auth = calls.find(c => c.method === 'PUT').auth, other = fictional();
+      other.bookings[0].time = time;
+      const Writer = createRequire(join(CORE, 'package.json'))('./reference/schedule.js');
+      const res = await fetch(base + '/v1/schedule', {method: 'PUT', body: Writer.build(other, {today: day(0), version: '1.18.0', now: Date.now()}).text,
+        headers: {origin: HB, 'content-type': 'application/json', authorization: auth, 'if-match': (await received()).tag}});
+      assert.equal(res.status, 204);
+    },
     async stopRelay() { await relay.close(); }, async startRelay() { relay = await listen(db, {port}); }};
 }
 const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
@@ -371,6 +399,215 @@ test('after a competing revision, a save from another window is caught before pu
   assert.equal(a.puts(), puts);
   assert.match(a.dock(), /1 booking lost its start time/);
   assert.ok(rows((await f.received()).text).includes(`${token('fx_bk_1')} ${day(2)} 07:00 Full Detail`), 'the competing copy stays');
+});
+
+// Cycle 02. A first check with a skipped booking used to switch automatic publishing on when
+// Publish was tapped. Repairing the booking then sent a schedule nobody had checked.
+test('a check with a skipped booking can\'t be published, and repairing it needs a fresh check', {skip}, async t => {
+  const seed = fictional();
+  seed.bookings[2].date = '2027-02-30';               // not a real day, so the writer skips it
+  const f = await setup(t, {seed}), a = await f.open();
+  await a.pair();
+  assert.deepEqual([a.pilot.state.preview.bookings, a.pilot.state.preview.skipped], [2, 1]);
+  assert.match(a.dock(), /1 booking can't be sent as is, so nothing goes until it is fixed and you check again/);
+  assert.equal(a.q('#corePilot [data-pilot="publish"]').disabled, true);
+  await a.pilot.publish();                             // even a direct call refuses
+  assert.equal(a.pilot.state.phase, 'review', 'automatic publishing stays off');
+  await a.book({id: 'fx_bk_3', date: day(5), time: '18:00'});
+  assert.equal(a.puts(), 0, 'the repair is not an approval');
+  assert.equal(a.pilot.state.phase, 'review');
+  assert.match(a.dock(), /Home Base changed since this check \(1 new booking\)\. Nothing was sent/);
+  assert.equal(a.q('#corePilot [data-pilot="publish"]'), null);
+  await a.pilot.publish();
+  await a.book({id: 'fx_bk_1', time: '10:00'});
+  assert.equal(await f.received(), null, 'later saves stay here too');
+  await a.recheck();
+  assert.match(a.dock(), /3 upcoming bookings .*6:00 PM · Exterior Wash & Seal/);
+  await a.publish();
+  assert.equal(a.pilot.state.phase, 'on');
+  assert.equal(a.puts(), 1);
+  assert.ok(rows((await f.received()).text).includes(`${token('fx_bk_3')} ${day(5)} 18:00 Exterior Wash & Seal`));
+  await a.book({id: 'fx_bk_1', time: '11:00'});        // the ordinary approved flow
+  assert.ok(rows((await f.received()).text).includes(`${token('fx_bk_1')} ${day(2)} 11:00 Full Detail`));
+});
+
+test('a booking that stops being sendable after the check ends the approval', {skip}, async t => {
+  const f = await setup(t), a = await f.open();
+  await a.pair();
+  const other = a.saved();                             // another window adds a row the writer has to skip
+  other.bookings.push({...other.bookings[0], id: 'fx_bk_9', date: '2027-02-30'});
+  a.w.localStorage.setItem(LSKEY, JSON.stringify(other));
+  await a.pilot.publish();
+  assert.equal(a.puts(), 0, 'the rows that would go are the same, but the copy is now incomplete');
+  assert.match(a.dock(), /changed since this check \(1 booking can't be sent as is\)/);
+  await a.recheck();
+  assert.equal(a.q('#corePilot [data-pilot="publish"]').disabled, true);
+});
+
+test('after a competing revision, a skipped booking blocks publishing until it is fixed and checked', {skip}, async t => {
+  const f = await setup(t), a = await f.open();
+  await a.pair(); await a.publish();
+  await f.compete('07:00');
+  await a.book({id: 'fx_bk_1', time: '09:30'});
+  assert.equal(a.pilot.state.phase, 'conflict');
+  const broken = a.saved(), good = broken.bookings.find(b => b.id === 'fx_bk_3').date;
+  broken.bookings.find(b => b.id === 'fx_bk_3').date = '2027-02-30';
+  a.w.localStorage.setItem(LSKEY, JSON.stringify(broken));
+  await a.pilot.check('conflict');
+  const puts = a.puts();
+  assert.equal(a.pilot.state.preview.skipped, 1);
+  await a.pilot.publish();
+  broken.bookings.find(b => b.id === 'fx_bk_3').date = good;
+  a.w.localStorage.setItem(LSKEY, JSON.stringify(broken));
+  await a.pilot.saved(broken);                         // the repair is saved
+  await a.pilot.publish();
+  assert.equal(a.puts(), puts, 'nothing replaced the competing copy');
+  assert.equal(a.pilot.state.phase, 'conflict');
+  assert.ok(rows((await f.received()).text).includes(`${token('fx_bk_1')} ${day(2)} 07:00 Full Detail`));
+  await a.recheck(); await a.publish();
+  assert.equal(a.pilot.state.phase, 'on');
+  assert.ok(rows((await f.received()).text).includes(`${token('fx_bk_1')} ${day(2)} 09:30 Full Detail`));
+});
+
+// Cycle 02. The last read before sending had already captured 9 AM when a move to 6 PM was
+// saved. The old copy still went, for a first publish and after a competing revision.
+for (const conflict of [false, true]) {
+  const when = conflict ? 'after a competing revision' : 'on the first publish';
+  const ready = async t => {
+    const f = await setup(t), a = await f.open();
+    await a.pair();
+    if (conflict) {
+      await a.publish(); await f.compete('07:00');
+      await a.book({id: 'fx_bk_1', time: '09:00'});
+      for (let i = 0; i < 100 && !a.pilot.state.reviewed; i++) await wait(5);
+    }
+    const phase = conflict ? 'conflict' : 'review';
+    assert.equal(a.pilot.state.phase, phase);
+    const puts = a.puts(), tag = (await f.received())?.tag;
+    const nothingSent = async () => {
+      assert.equal(a.puts(), puts, 'nothing sent');
+      assert.equal(a.pilot.state.phase, phase, 'a fresh check is needed');
+      assert.equal((await f.received())?.tag, tag, 'Core is unchanged');
+    };
+    const freshCheckSends = async time => {
+      await a.recheck(); await a.publish();
+      assert.equal(a.pilot.state.phase, 'on');
+      assert.equal(a.puts(), puts + 1);
+      assert.ok(rows((await f.received()).text).includes(`${token('fx_bk_1')} ${day(2)} ${time} Full Detail`));
+    };
+    return {f, a, nothingSent, freshCheckSends};
+  };
+
+  test('a save during the final read ends the approval ' + when, {skip}, async t => {
+    const {a, nothingSent, freshCheckSends} = await ready(t);
+    const read = a.pauseRead(), sending = a.pilot.publish();
+    await read.reached;                                // holds 9:00
+    await a.book({id: 'fx_bk_1', time: '18:00'});
+    read.release(); await sending;
+    await nothingSent();
+    assert.match(a.dock(), /changed since this check \(1 booking moved\)\. Nothing was sent/);
+    await a.book({id: 'fx_bk_1', time: '09:00'});      // moving it back does not revive the approval
+    await a.pilot.publish();
+    await nothingSent();
+    await a.book({id: 'fx_bk_1', time: '18:00'});
+    await freshCheckSends('18:00');
+  });
+
+  test('a save still being written during the final read ends the approval ' + when, {skip}, async t => {
+    const {a, nothingSent, freshCheckSends} = await ready(t);
+    const read = a.pauseRead(), sending = a.pilot.publish();
+    await read.reached;
+    a.stillSaving(true);                               // tapped Save; nothing is on disk yet
+    read.release(); await sending;
+    await nothingSent();
+    assert.match(a.dock(), /changed since this check \(a change is still saving\)/);
+    a.stillSaving(false);
+    await a.book({id: 'fx_bk_1', time: '18:00'});
+    await nothingSent();
+    await freshCheckSends('18:00');
+  });
+
+  test('a save while Core is asked for its revision ends the approval ' + when, {skip}, async t => {
+    const {f, a, nothingSent, freshCheckSends} = await ready(t);
+    const head = f.pause('HEAD'), sending = a.pilot.publish();
+    await head.reached;                                // the saved schedule was already compared
+    await a.book({id: 'fx_bk_1', time: '18:00'});
+    head.release(); await sending;
+    await nothingSent();
+    await freshCheckSends('18:00');
+  });
+
+  test('another window saving while Core is asked for its revision is caught ' + when, {skip}, async t => {
+    const {f, a, nothingSent, freshCheckSends} = await ready(t);
+    const head = f.pause('HEAD'), sending = a.pilot.publish();
+    await head.reached;
+    const other = a.saved(); other.bookings.find(b => b.id === 'fx_bk_1').time = '18:00';
+    a.w.localStorage.setItem(LSKEY, JSON.stringify(other));
+    head.release(); await sending;
+    await nothingSent();
+    await freshCheckSends('18:00');
+  });
+
+  test('Check again or Disconnect during the final read ends that approval for good ' + when, {skip}, async t => {
+    const {a, nothingSent} = await ready(t);
+    const read = a.pauseRead(), sending = a.pilot.publish();
+    await read.reached;
+    await a.pilot.check(a.pilot.state.phase);           // a new check, same schedule
+    read.release(); await sending;
+    await nothingSent();
+    assert.ok(a.pilot.state.reviewed, 'the new check waits for its own tap');
+    const again = a.pauseRead(), second = a.pilot.publish();
+    await again.reached;
+    a.pilot.disconnect();
+    const puts = a.puts();
+    again.release(); await second;
+    assert.equal(a.puts(), puts);
+    assert.equal(a.pilot.state.phase, 'off');
+  });
+}
+
+test('a check that was reading while a save landed shows the newer schedule', {skip}, async t => {
+  const f = await setup(t), a = await f.open();
+  await a.pair();
+  const read = a.pauseRead(), checking = a.pilot.check();
+  await read.reached;                                  // holds 9:00
+  await a.book({id: 'fx_bk_1', time: '18:00'});
+  read.release(); await checking;
+  assert.match(a.dock(), /6:00 PM · Full Detail/);
+  assert.equal(a.puts(), 0);
+});
+
+test('automatic publishing starts only after Core accepts a checked copy', {skip}, async t => {
+  const f = await setup(t), a = await f.open();
+  await a.pair();
+  await f.stopRelay();
+  await a.pilot.publish();                             // approved, but Core can't be reached
+  assert.equal(a.pilot.state.phase, 'review');
+  assert.equal(a.pilot.state.waiting, false, 'nothing is queued');
+  assert.match(a.dock(), /Core did not confirm this copy.*Publish it again when Core is back/);
+  await a.book({id: 'fx_bk_1', time: '18:00'});
+  await f.startRelay();
+  a.w.dispatchEvent(new a.w.Event('online'));
+  await wait(50);
+  assert.equal(await f.received(), null, 'neither the old copy nor the unchecked edit went by itself');
+  assert.match(a.dock(), /Home Base changed since this check \(1 booking moved\)/);
+  await a.recheck(); await a.publish();
+  assert.equal(a.pilot.state.phase, 'on');
+  assert.ok(rows((await f.received()).text).includes(`${token('fx_bk_1')} ${day(2)} 18:00 Full Detail`));
+});
+
+test('a save made while the approved copy is on its way follows it as an ordinary save', {skip}, async t => {
+  const f = await setup(t), a = await f.open();
+  await a.pair();
+  const put = f.pause('PUT'), sending = a.pilot.publish();
+  await put.reached;                                   // already on the wire
+  assert.match(a.dock(), /Sending the copy you checked/);
+  await a.book({id: 'fx_bk_1', time: '18:00'});
+  put.release(); await sending;
+  assert.equal(a.pilot.state.phase, 'on');
+  const sent = f.calls.filter(c => c.method === 'PUT').map(c => JSON.parse(c.body).data.bookings.find(b => b.id === token('fx_bk_1')).time);
+  assert.deepEqual(sent, ['09:00', '18:00'], 'the checked copy first, then the newer save');
+  assert.equal(a.pilot.state.outdated, '');
 });
 
 test('the development copy never registers a service worker', {skip}, async t => {
